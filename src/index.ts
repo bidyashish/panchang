@@ -4,6 +4,7 @@
  */
 
 import { EnhancedPanchanga, EnhancedPanchangaData } from './panchanga/enhanced';
+import { Region, RegionalDetails, getRegionalDetails, isSupportedRegion, SUPPORTED_REGIONS } from './regional/index';
 import { Ephemeris } from './calculations/ephemeris';
 import { Planetary } from './calculations/planetary';
 import { Location } from './types/astronomical';
@@ -23,6 +24,7 @@ export * from './panchanga/muhurat';
 export * from './panchanga/transitions';
 export * from './calculations/ephemeris';
 export * from './calculations/planetary';
+export * from './regional/index';
 
 /**
  * Input interface for Panchanga calculation
@@ -543,6 +545,24 @@ export function getPanchanga(date: Date, latitude: number, longitude: number, ti
     } finally {
         calculator.cleanup();
     }
+}
+
+/**
+ * Panchanga plus a `regional` block: native-script names and the month system
+ * and era used in that region (e.g. 'gujarat', 'north-india').
+ */
+export function getRegionalPanchanga(
+    date: Date,
+    latitude: number,
+    longitude: number,
+    timezone: string,
+    region: Region
+): PanchangaOutput & { regional: RegionalDetails } {
+    if (!isSupportedRegion(region)) {
+        throw new Error(`Unsupported region "${region}". Supported: ${SUPPORTED_REGIONS.join(', ')}`);
+    }
+    const panchanga = getPanchanga(date, latitude, longitude, timezone);
+    return { ...panchanga, regional: getRegionalDetails(panchanga, region) };
 }
 
 /**

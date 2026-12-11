@@ -9,7 +9,10 @@ const {
     getAyanamsa,
     getCurrentPlanets,
     parseDateInTimezone,
-    formatCoordinates
+    formatCoordinates,
+    getRegionalDetails,
+    isSupportedRegion,
+    SUPPORTED_REGIONS
 } = require('./index');
 const { formatInTimeZone } = require('date-fns-tz');
 
@@ -28,7 +31,8 @@ function parseArgs() {
         ayanamsa: false,
         planets: false,
         useLocalTimezone: false,
-        useNow: false
+        useNow: false,
+        region: null
     };
 
     for (let i = 0; i < args.length; i++) {
@@ -79,6 +83,11 @@ function parseArgs() {
                 break;
             case '--planets':
                 options.planets = true;
+                break;
+            case '--region':
+            case '-r':
+                options.region = nextArg;
+                i++;
                 break;
             case '--local-time':
                 options.useLocalTimezone = true;
@@ -159,6 +168,7 @@ OPTIONS:
   --local-time            Display times in local timezone instead of UTC
   --ayanamsa              Show all ayanamsa systems
   --planets               Show planetary positions
+  -r, --region <region>    Add regional names and calendar: gujarat | north-india
   
   -h, --help              Show this help
   -v, --version           Show version
@@ -262,6 +272,15 @@ function formatAsTable(panchanga, useLocalTime = false) {
     console.log(`   Moon Sign:     ${panchanga.moonsign}`);
     console.log(`   Ayanamsa:      ${panchanga.ayanamsa.name} (${panchanga.ayanamsa.degree.toFixed(4)}°)`);
     console.log('');
+
+    if (panchanga.regional) {
+        const r = panchanga.regional;
+        console.log(`🪔 REGIONAL (${r.regionName}, ${r.script} script, ${r.monthSystem} months):`);
+        console.log(`   ${r.summary}`);
+        console.log(`   ${r.nakshatra} · ${r.yoga} · ${r.karana}`);
+        console.log(`   ${r.sunsign} / ${r.moonsign} · ${r.ritu} · ${r.ayana}`);
+        console.log('');
+    }
 }
 
 // Format ayanamsa table
@@ -335,6 +354,10 @@ async function main() {
         process.exit(1);
     }
     requireValidTimezone(options.timezone);
+    if (options.region && !isSupportedRegion(options.region)) {
+        console.error(`❌ Unknown region: ${options.region} (use ${SUPPORTED_REGIONS.join(' or ')})`);
+        process.exit(1);
+    }
 
     // Handle special commands
     if (options.help) {
@@ -435,6 +458,9 @@ async function main() {
             // Add location name if provided
             if (locationName && !panchanga.location.name) {
                 panchanga.location.name = locationName;
+            }
+            if (options.region) {
+                panchanga.regional = getRegionalDetails(panchanga, options.region);
             }
 
             if (options.format === 'table') {

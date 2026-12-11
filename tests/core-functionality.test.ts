@@ -172,6 +172,55 @@ describe('helpers', () => {
     });
 });
 
+describe('regional details', () => {
+    const AHMEDABAD = { latitude: 23.0225, longitude: 72.5714, timezone: 'Asia/Kolkata' };
+    const regional = (date: string, loc: typeof DELHI, region: panchang.Region) =>
+        panchang.getRegionalPanchanga(new Date(date), loc.latitude, loc.longitude, loc.timezone, region).regional;
+
+    test('Gujarati new year 2025-10-22 is Kartak Sud Ekam, Vikram Samvat 2082', () => {
+        const r = regional('2025-10-22T06:30:00Z', AHMEDABAD, 'gujarat');
+        expect(r.summary).toBe('વિક્રમ સંવત ૨૦૮૨, કારતક સુદ એકમ, બુધવાર');
+        expect(r.samvat.year).toBe(2082);
+        expect(r.monthSystem).toBe('amanta');
+        expect(r.language).toBe('gu');
+    });
+
+    test('the day before (Diwali Amavasya) is still Aso Vad Amas of 2081', () => {
+        const r = regional('2025-10-21T06:30:00Z', AHMEDABAD, 'gujarat');
+        expect(r.summary).toBe('વિક્રમ સંવત ૨૦૮૧, આસો વદ અમાસ, મંગળવાર');
+    });
+
+    test('the same day reads differently in Gujarat and North India', () => {
+        // Krishna paksha: Amanta Ashadha is Purnimanta Shravana, and the eras differ by one
+        expect(regional('2025-07-20T06:30:00Z', AHMEDABAD, 'gujarat').summary)
+            .toBe('વિક્રમ સંવત ૨૦૮૧, અષાઢ વદ દશમ, રવિવાર');
+        const north = regional('2025-07-20T06:30:00Z', DELHI, 'north-india');
+        expect(north.summary).toBe('विक्रम संवत २०८२, श्रावण कृष्ण दशमी, रविवार');
+        expect(north.nakshatra).toBe('कृत्तिका');
+        expect(north.yoga).toBe('गण्ड');
+    });
+
+    test('adhika month is labelled', () => {
+        expect(regional('2026-06-01T06:30:00Z', AHMEDABAD, 'gujarat').month).toBe('અધિક જેઠ');
+    });
+
+    test('every day of a year can be localized in every region', () => {
+        for (const region of panchang.SUPPORTED_REGIONS) {
+            for (let day = 0; day < 366; day++) {
+                const date = new Date(Date.UTC(2025, 0, 1, 6, 30) + day * 86400000);
+                const r = panchang.getRegionalPanchanga(date, 23.0225, 72.5714, 'Asia/Kolkata', region).regional;
+                for (const value of [r.vara, r.tithi, r.paksha, r.nakshatra, r.yoga, r.karana, r.month, r.sunsign, r.moonsign, r.ritu, r.ayana]) {
+                    expect(value).toMatch(/^[^A-Za-z]+$/);
+                }
+            }
+        }
+    });
+
+    test('unknown region throws', () => {
+        expect(() => panchang.getRegionalPanchanga(new Date(), 23, 72, 'Asia/Kolkata', 'atlantis' as any)).toThrow(/Unsupported region/);
+    });
+});
+
 describe('getPanchangaReport', () => {
     test('formatted text report', () => {
         const report = panchang.getPanchangaReport(

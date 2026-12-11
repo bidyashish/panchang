@@ -302,6 +302,32 @@ const positions = calculator.calculatePlanetaryPositions(
 calculator.cleanup();
 ```
 
+## Regional calendars
+
+The astronomy is the same everywhere, but regions name things differently and reckon months and years differently. `getRegionalPanchanga` adds a `regional` block in the region's own script:
+
+```javascript
+const { getRegionalPanchanga } = require('@bidyashish/panchang');
+
+// Ahmedabad, Gujarati new year 2025
+const p = getRegionalPanchanga(new Date('2025-10-22T06:30:00Z'), 23.0225, 72.5714, 'Asia/Kolkata', 'gujarat');
+
+p.regional.summary;    // 'વિક્રમ સંવત ૨૦૮૨, કારતક સુદ એકમ, બુધવાર'
+p.regional.nakshatra;  // 'સ્વાતિ'
+p.regional.samvat;     // { era: 'વિક્રમ સંવત', year: 2082, yearText: '૨૦૮૨' }
+```
+
+| Region | Language / script | Months | Year |
+|--------|-------------------|--------|------|
+| `gujarat` | Gujarati (`gu`) | Amanta (new moon to new moon) | Vikram Samvat starting Kartak Sud 1 |
+| `north-india` | Hindi (`hi`), Devanagari | Purnimanta (full moon to full moon) | Vikram Samvat starting Chaitra Shukla 1 |
+
+`regional` contains `vara`, `tithi`, `paksha`, `nakshatra`, `yoga`, `karana`, `month`, `adhika`, `samvat`, `sunsign`, `moonsign`, `ritu`, `ayana`, a one-line `summary`, plus `language`, `script`, `monthSystem` and `recommendedFont`. If you already have a result from `getPanchanga`, use `getRegionalDetails(panchanga, region)`. On the command line add `--region gujarat`.
+
+**Fonts:** the library returns Unicode text and does not bundle fonts. Any font covering the script works; `recommendedFont` names a free one (Noto Sans Gujarati, Noto Sans Devanagari), and `language` can go straight into an HTML `lang` attribute.
+
+Other regions are a single table in `src/regional/index.ts` — contributions welcome.
+
 ## How the day is determined
 
 `getPanchanga(date, latitude, longitude, timezone)` follows the traditional convention:
