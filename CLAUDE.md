@@ -26,6 +26,7 @@ This is `@bidyashish/panchang`, a comprehensive TypeScript/JavaScript library fo
 
 ### Publishing
 - `npm run prepublishOnly` - Full build, clean, and test before publishing
+- Publishing is automatic: bump `version` in `package.json` (`npm version <x> --no-git-tag-version`) and push to `main`; `.github/workflows/publish.yml` publishes any version not yet on npm, then creates the `v<version>` tag and GitHub release. Needs the `NPM_TOKEN` repo secret.
 
 ## Architecture
 

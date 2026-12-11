@@ -1,121 +1,79 @@
 name: Publish Package
 
+# Publishes automatically: whenever main carries a package.json version that is
+# not on npm yet, it is tested, built, published, tagged and released.
 on:
   push:
-    tags:
-      - 'v*'  # Trigger on version tags like v1.0.0, v1.2.3, etc.
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: write  # Required for creating releases
-      packages: write  # Required for publishing packages
-    
+      contents: write  # Required for creating the tag and release
+
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
-      
+
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '18'
+        node-version: '20'
         registry-url: 'https://registry.npmjs.org'
-        scope: '@bidyashish'
-        
-    - name: Install dependencies
-      run: npm ci
-      
-    - name: Run tests
-      run: npm run test:run
-      
-    - name: Build package
-      run: npm run build
-      
-    - name: Verify package contents
-      run: npm pack --dry-run
-      
-    - name: Login to NPM
-      run: |
-        echo "//registry.npmjs.org/:_authToken=${{ secrets.NPM_TOKEN }}" > ~/.npmrc
-        echo "@bidyashish:registry=https://registry.npmjs.org/" >> ~/.npmrc
-      
-    - name: Verify NPM authentication
-      run: npm whoami
-      
-    - name: Check package info
-      run: npm view @bidyashish/panchang --json || echo "Package not found (expected for first publish)"
-      
-    - name: Publish to NPM
-      run: npm publish --access public
-        
-    - name: Create GitHub Release
-      uses: softprops/action-gh-release@v2
-      if: startsWith(github.ref, 'refs/tags/')
-      with:
-        name: Release ${{ github.ref_name }}
-        body: |
-          ## Changes in this Release
-          
-          🌙 **@bidyashish/panchang** - Hindu Panchanga Calculator
-          
-          ### Features
-          - Complete Panchanga calculations (Tithi, Nakshatra, Yoga, Karana, Vara)
-          - Swiss Ephemeris precision for astronomical calculations
-          - CLI tool for command-line usage
-          - Framework support for React, Vue.js, and Node.js
-          
-          ### Installation
-          ```bash
-          npm install @bidyashish/panchang
-          ```
-          
-          ### CLI Usage
-          ```bash
-          npx @bidyashish/panchang --lat 28.6139 --lng 77.2090 --tz Asia/Kolkata
-          ```
-          
-          ### Framework Integration
-          ```javascript
-          import { getPanchanga } from '@bidyashish/panchang';
-          const panchanga = await getPanchanga(new Date(), 28.6139, 77.2090, 'Asia/Kolkata');
-          ```
-          
-          📦 **NPM**: https://www.npmjs.com/package/@bidyashish/panchang
-          🔗 **GitHub**: https://github.com/bidyashish/panchang
-        draft: false
-        prerelease: false
 
-  # Optional: Also publish to GitHub Packages
-  publish-github:
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-      
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      
-    - name: Setup Node.js for GitHub Packages
-      uses: actions/setup-node@v4
-      with:
-        node-version: '18'
-        registry-url: 'https://npm.pkg.github.com'
-        scope: '@bidyashish'
-        
+    - name: Check whether this version is already published
+      id: check
+      run: |
+        NAME=$(node -p "require('./package.json').name")
+        VERSION=$(node -p "require('./package.json').version")
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+          echo "$NAME@$VERSION is already on npm - nothing to publish"
+          echo "publish=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "$NAME@$VERSION is not on npm yet - publishing"
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Install dependencies
+      if: steps.check.outputs.publish == 'true'
       run: npm ci
-      
+
+    - name: Type-check and test
+      if: steps.check.outputs.publish == 'true'
+      run: |
+        npm run typecheck
+        npm run test:run
+
     - name: Build package
+      if: steps.check.outputs.publish == 'true'
       run: npm run build
-      
+
     - name: Verify package contents
+      if: steps.check.outputs.publish == 'true'
       run: npm pack --dry-run
-      
-    - name: Login to GitHub Packages
-      run: echo "//npm.pkg.github.com/:_authToken=${{ secrets.GITHUB_TOKEN }}" > ~/.npmrc
-      
-    - name: Publish to GitHub Packages
-      run: npm publish --access public
+
+    - name: Publish to NPM
+      if: steps.check.outputs.publish == 'true'
+      run: npm publish --access public --ignore-scripts
+      env:
+        NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+    - name: Create GitHub Release
+      if: steps.check.outputs.publish == 'true'
+      uses: softprops/action-gh-release@v2
+      with:
+        tag_name: v${{ steps.check.outputs.version }}
+        target_commitish: ${{ github.sha }}
+        name: Release v${{ steps.check.outputs.version }}
+        generate_release_notes: true
+        body: |
+          `npm install @bidyashish/panchang@${{ steps.check.outputs.version }}`
+
+          Licensed under AGPL-3.0-or-later. Uses the Swiss Ephemeris (Astrodienst AG).
