@@ -4,7 +4,7 @@ A comprehensive TypeScript/JavaScript library for astronomical calculations with
 
 [![Node.js Package](https://github.com/bidyashish/panchang/actions/workflows/npm-publish.yml/badge.svg)](https://github.com/bidyashish/panchang/actions/workflows/npm-publish.yml)
 [![npm version](https://badge.fury.io/js/@bidyashish%2Fpanchang.svg)](https://badge.fury.io/js/@bidyashish%2Fpanchang)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![GitHub](https://img.shields.io/badge/GitHub-bidyashish%2Fpanchang-blue)](https://github.com/bidyashish/panchang)
 
 ## Features
@@ -441,7 +441,13 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## License
 
-MIT License - see LICENSE file for details.
+Copyright (C) 2025 Bidyashish
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY; see the [LICENSE](LICENSE) file for details.
+
+This library depends on the [`swisseph`](https://www.npmjs.com/package/swisseph) package and ships Swiss Ephemeris data files in `ephe/`. The Swiss Ephemeris is copyright Astrodienst AG and is licensed under the AGPL (older versions: GPL), which is why this project as a whole is AGPL-licensed. If you use this library in a network service or distribute software built on it, the AGPL requires you to make your complete source code available under the same license. For closed-source use you need a [Swiss Ephemeris Professional License](https://www.astro.com/swisseph/swephinfo_e.htm) from Astrodienst and cannot rely on this package's license alone.
+
+Versions up to and including 1.0.10 were labelled MIT; that label was incorrect for the reason above.
 
 ## Acknowledgments
 
