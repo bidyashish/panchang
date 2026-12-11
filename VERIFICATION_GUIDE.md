@@ -52,8 +52,7 @@ https://www.drikpanchang.com/panchang/day-panchang.html?date=03-10-2025&city=cus
 
 ### 3. Expected Accuracy
 
-- **Target**: 80% (4/5 elements match)
-- **Achieved**: 80% ✅
+- **Target**: all five elements match for the reference case
   - Vara: ✅ Correct
   - Tithi: ✅ Correct
   - Nakshatra: ✅ Correct
@@ -210,7 +209,7 @@ This runs `examples/library-verification.js` which tests:
 - Class-based API
 - Function-based API
 
-Expected output: **80% accuracy** against DrikPanchang reference data.
+Expected output: all five elements matching DrikPanchang reference data.
 
 ## Contributing Verification Data
 

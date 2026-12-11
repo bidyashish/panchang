@@ -302,61 +302,81 @@ const positions = calculator.calculatePlanetaryPositions(
 calculator.cleanup();
 ```
 
+## How the day is determined
+
+`getPanchanga(date, latitude, longitude, timezone)` follows the traditional convention:
+
+- The **day** is the local civil day (in `timezone`) that contains `date`. Any instant within that day gives the same result.
+- **Tithi, Nakshatra, Yoga and Karana** are the ones prevailing at that day's **sunrise**. Each has an `endTime`; `karanaTransitions` lists every karana from this sunrise to the next.
+- **Vara** is the local weekday.
+- All times are returned as `Date` objects (UTC instants). Use `panchanga.formatters` or `formatDateInTimezone` to print them in local time.
+- Where the Sun does not rise (polar regions), `sunrise`/`sunset` are `null` and the elements are taken at 06:00 local time.
+- Invalid dates, coordinates or timezone names throw an `Error`.
+
+`parseDateInTimezone('2025-07-20', 'Asia/Kolkata')` turns a date string into the right instant for a given timezone.
+
 ## Output Format
 
-The `PanchangaOutput` object contains:
+The `PanchangaOutput` object contains (abridged — see `dist/index.d.ts` for the full type):
 
 ```typescript
 {
     date: Date;
-    vara: {
-        name: string;        // e.g., "Friday"
-        number: number;      // 1-7
-    };
+    location: { latitude: number; longitude: number; timezone: string };
+    vara: { name: string; number: number };          // number: 0 = Sunday ... 6 = Saturday
     tithi: {
-        name: string;        // e.g., "Saptami"
-        number: number;      // 1-15
-        percentage: number;  // 0-100
+        name: string;                                // e.g. "Saptami"
+        number: number;                              // 1-15 within the paksha
+        percentage: number;                          // elapsed at sunrise, 0-100
         paksha: 'Shukla' | 'Krishna';
+        isWaxing: boolean;
+        endTime: Date | null;
     };
-    nakshatra: {
-        name: string;        // e.g., "Revati"
-        number: number;      // 1-27
-        pada: number;        // 1-4
-    };
-    yoga: {
-        name: string;        // e.g., "Siddha"
-        number: number;      // 1-27
-    };
-    karana: {
-        name: string;        // e.g., "Bava"
-        number: number;      // 1-60
-    };
-    moonPhase: string;       // e.g., "Waxing Crescent"
+    nakshatra: { name: string; number: number; pada: number; percentage: number; endTime: Date | null };
+    yoga: { name: string; number: number; percentage: number; endTime: Date | null };
+    karana: { name: string; number: number; endTime: Date | null };   // number: 1-60
+    karanaTransitions: Array<{ karana: string; startTime: Date; endTime: Date | null }>;
+    moonPhase: string;
     sunrise: Date | null;
     sunset: Date | null;
-    rahuKaal: {
-        start: Date | null;
-        end: Date | null;
-    } | null;
+    moonrise: Date | null;                           // first moonrise after sunrise
+    moonset: Date | null;
+    madhyahna: Date | null;
+    dinamana: { hours: number; minutes: number; seconds: number };
+    ratrimana: { hours: number; minutes: number; seconds: number };
+    lunarMonth: { amanta: string; purnimanta: string; adhika: boolean };
+    samvata: { shaka: number; vikrama: number; gujarati: number; name: string };
+    sunsign: string;
+    moonsign: string;
+    ritu: { drik: string; vedic: string };
+    ayana: { drik: string; vedic: string };
+    kalam: {
+        rahu: { start: Date | null; end: Date | null };
+        gulikai: { start: Date | null; end: Date | null };
+        yamaganda: { start: Date | null; end: Date | null };
+    };
+    muhurat: {
+        abhijita, vijaya, godhuli, sayahnaSandhya, nishita, brahma, pratahSandhya:
+            { start: Date | null; end: Date | null };
+        sarvarthaSiddhiYoga: 'Present' | 'None' | 'Unknown';
+        amritSiddhiYoga: { start: Date | null; end: Date | null };
+        amritKalam: [];                              // not calculated yet - always empty
+    };
+    planetaryPositions: { [planet: string]: { longitude, siderealLongitude, nakshatra, rashi } };
+    ayanamsa: { name: string; degree: number; description: string };
+    formatters: { ... };                             // timezone-aware formatting helpers
 }
 ```
 
 ## Examples & Verification
 
-### Quick Verification
-
-Test the library accuracy against DrikPanchang.com reference data:
-
 ```bash
-# Quick verification (recommended)
-npm run verify
-
-# Comprehensive testing of all functions  
-npm run example
+npm run example   # walk through every public function
+npm run verify    # print results for several dates and cities to compare with a reference almanac
+npm run test:run  # automated tests, including independently known dates
 ```
 
-The verification scripts test with **July 20, 2025** in **Kelowna, BC, Canada** and achieve **80% perfect accuracy** against DrikPanchang.com (4/5 Panchanga elements match exactly).
+The reference case used throughout is **20 July 2025, Kelowna, BC** (Sunday, Krishna Ekadashi, Krittika, Ganda, Bava at sunrise), which agrees with DrikPanchang.com. The muhurta and kalam conventions vary between almanacs, so compare those against the tradition you follow.
 
 ### Multiple Locations
 

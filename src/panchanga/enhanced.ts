@@ -6,7 +6,7 @@
 import { Ephemeris } from '../calculations/ephemeris';
 import { Planetary, TithiInfo } from '../calculations/planetary';
 import { Location } from '../types/astronomical';
-import { normalizeAngle } from '../utils/index';
+import { normalizeAngle, getLocalDateParts, startOfLocalDay, isValidTimezone } from '../utils/index';
 import { MuhuratCalculator, MuhuratPeriods } from './muhurat';
 import { TransitionCalculator } from './transitions';
 
@@ -27,6 +27,8 @@ export interface EnhancedPanchangaData {
     lunarMonth: {
         amanta: string;
         purnimanta: string;
+        /** True in an intercalary (Adhika) month */
+        adhika: boolean;
     };
     paksha: string;
     samvata: {
@@ -77,7 +79,17 @@ export class EnhancedPanchanga {
         'Margashirsha', 'Pausha', 'Magha', 'Phalguna'
     ];
 
-    private seasons = ['Vasanta', 'Grishma', 'Varsha', 'Sharad', 'Shishira', 'Hemanta'];
+    private seasons = ['Vasanta', 'Grishma', 'Varsha', 'Sharad', 'Hemanta', 'Shishira'];
+
+    // The 60-year Samvatsara cycle
+    private samvatsaras = [
+        'Prabhava', 'Vibhava', 'Shukla', 'Pramoda', 'Prajapati', 'Angira', 'Shrimukha', 'Bhava', 'Yuva', 'Dhata',
+        'Ishvara', 'Bahudhanya', 'Pramathi', 'Vikrama', 'Vrisha', 'Chitrabhanu', 'Subhanu', 'Tarana', 'Parthiva', 'Vyaya',
+        'Sarvajit', 'Sarvadhari', 'Virodhi', 'Vikriti', 'Khara', 'Nandana', 'Vijaya', 'Jaya', 'Manmatha', 'Durmukha',
+        'Hemalamba', 'Vilamba', 'Vikari', 'Sharvari', 'Plava', 'Shubhakrit', 'Shobhakrit', 'Krodhi', 'Vishvavasu', 'Parabhava',
+        'Plavanga', 'Kilaka', 'Saumya', 'Sadharana', 'Virodhakrit', 'Paridhavi', 'Pramadi', 'Ananda', 'Rakshasa', 'Nala',
+        'Pingala', 'Kalayukta', 'Siddharthi', 'Raudra', 'Durmati', 'Dundubhi', 'Rudhirodgari', 'Raktaksha', 'Krodhana', 'Akshaya'
+    ];
 
     constructor() {
         this.ephemeris = new Ephemeris();
@@ -85,40 +97,51 @@ export class EnhancedPanchanga {
         this.transitionCalculator = new TransitionCalculator();
     }
 
+    /**
+     * Calculate the Panchanga for the local civil day (in `location.timezone`) that
+     * contains `date`. Following the traditional method, Tithi, Nakshatra, Yoga and
+     * Karana are the ones prevailing at that day's sunrise; each `endTime` is the
+     * moment that element gives way to the next.
+     */
     calculatePanchanga(date: Date, location: Location, useSidereal: boolean = true): EnhancedPanchangaData {
         const inputDate = date;
+        if (!(inputDate instanceof Date) || isNaN(inputDate.getTime())) {
+            throw new Error('Invalid date supplied to calculatePanchanga');
+        }
+        if (!isFinite(location.latitude) || Math.abs(location.latitude) > 90 ||
+            !isFinite(location.longitude) || Math.abs(location.longitude) > 180) {
+            throw new Error(`Invalid coordinates: latitude ${location.latitude}, longitude ${location.longitude}`);
+        }
+        const timezone = location.timezone || 'UTC';
+        if (!isValidTimezone(timezone)) {
+            throw new Error(`Invalid timezone: ${timezone}`);
+        }
 
         try {
-            // Calculate sunrise/sunset and other solar events for the given date
+            const localDay = getLocalDateParts(inputDate, timezone);
+            const dayStart = startOfLocalDay(inputDate, timezone);
+
+            // Solar and lunar events for the local day
             const sunrise = this.ephemeris.calculateSunrise(inputDate, location);
             const sunset = this.ephemeris.calculateSunset(inputDate, location);
+            const nextSunrise = sunset ? this.ephemeris.nextSunrise(sunset, location) : null;
             const moonrise = this.ephemeris.calculateMoonrise(inputDate, location);
             const moonset = this.ephemeris.calculateMoonset(inputDate, location);
 
             // Calculate day/night durations and madhyahna
-            const { dinamana, ratrimana, madhyahna } = this.calculateTimeIntervals(sunrise, sunset);
-
-            // Calculate Muhurat periods
-            const muhurat = MuhuratCalculator.calculateMuhurats(sunrise, sunset, inputDate);
+            const { dinamana, ratrimana, madhyahna } = this.calculateTimeIntervals(sunrise, sunset, nextSunrise);
 
             // Calculate Kalam periods
-            const kalam = this.calculateKalamPeriods(sunrise, sunset, inputDate);
+            const kalam = this.calculateKalamPeriods(sunrise, sunset, localDay.weekday);
 
-            // CRITICAL: Traditional Panchanga uses positions at SUNRISE, not the input time
-            // This is a fundamental principle of Vedic Panchanga calculations
-            // If sunrise calculation fails or returns invalid date, use inputDate at local sunrise time (6 AM local)
-            let calculationTime: Date;
-            if (sunrise && !isNaN(sunrise.getTime())) {
-                calculationTime = sunrise;
-            } else {
-                // Fallback: Use inputDate but set time to approximate sunrise (6 AM local time)
-                calculationTime = new Date(inputDate);
-                calculationTime.setHours(6, 0, 0, 0);
-            }
+            // CRITICAL: Traditional Panchanga uses positions at SUNRISE, not the input time.
+            // Where the Sun does not rise (polar day/night) fall back to 6 AM local time.
+            const calculationTime = sunrise || new Date(dayStart.getTime() + 6 * 60 * 60 * 1000);
 
             // Get celestial positions at sunrise for accurate Panchanga
             const sunPos = this.ephemeris.calculateSiderealPosition(calculationTime, 'Sun');
             const moonPos = this.ephemeris.calculateSiderealPosition(calculationTime, 'Moon');
+            const tropicalSun = this.ephemeris.calculatePosition(calculationTime, 'Sun');
 
             // Calculate basic Panchanga elements
             const tithiData = this.planetary.calculateTithi(sunPos.longitude, moonPos.longitude);
@@ -126,46 +149,66 @@ export class EnhancedPanchanga {
             const yogaData = this.planetary.calculateYoga(sunPos.longitude, moonPos.longitude);
             const karanaData = this.planetary.calculateKarana(sunPos.longitude, moonPos.longitude);
             
-            // Calculate transition times for each element
+            // Calculate when each of those elements ends
             const tithiWithEnd = {
                 ...tithiData,
-                endTime: this.transitionCalculator.calculateTithiEndTime(inputDate, location)
+                endTime: this.transitionCalculator.calculateTithiEndTime(calculationTime, location)
             };
 
             const nakshatraWithEnd = {
                 ...nakshatraData,
-                endTime: this.transitionCalculator.calculateNakshatraEndTime(inputDate, location),
+                endTime: this.transitionCalculator.calculateNakshatraEndTime(calculationTime, location),
                 percentage: this.calculateNakshatraPercentage(moonPos.longitude, nakshatraData.nakshatra)
             };
 
             const yogaWithEnd = {
                 ...yogaData,
-                endTime: this.transitionCalculator.calculateYogaEndTime(inputDate, location),
+                endTime: this.transitionCalculator.calculateYogaEndTime(calculationTime, location),
                 percentage: this.calculateYogaPercentage(sunPos.longitude, moonPos.longitude, yogaData.yoga)
             };
 
             const karanaWithEnd = {
                 ...karanaData,
-                endTime: this.transitionCalculator.calculateKaranaEndTime(inputDate, location)
+                endTime: this.transitionCalculator.calculateKaranaEndTime(calculationTime, location)
             };
 
-            // Calculate detailed Karana transitions for the day
-            const karanaTransitions = this.transitionCalculator.calculateKaranaTransitions(inputDate, location);
+            // Karanas in effect from this sunrise to the next
+            const karanaTransitions = this.transitionCalculator.calculateKaranaTransitions(
+                calculationTime,
+                location,
+                nextSunrise || undefined
+            );
+
+            // Calculate Muhurat periods
+            const muhurat = MuhuratCalculator.calculateMuhurats(sunrise, sunset, inputDate, {
+                weekday: localDay.weekday,
+                nakshatra: nakshatraData.nakshatra,
+                nakshatraEndTime: nakshatraWithEnd.endTime,
+                nextSunrise
+            });
             
             // Calculate vara (day of week)
-            const vara = this.calculateVara(inputDate);
+            const vara = {
+                vara: localDay.weekday,
+                name: this.varaNames[localDay.weekday]
+            };
             
             // Moon phase
             const moonPhase = this.calculateMoonPhase(sunPos.longitude, moonPos.longitude);
             
             // Calculate lunar month
-            const lunarMonth = this.calculateLunarMonth(sunPos.longitude, moonPos.longitude);
+            const lunarMonthInfo = this.calculateLunarMonth(calculationTime, tithiData.isWaxing);
+            const lunarMonth = {
+                amanta: lunarMonthInfo.amanta,
+                purnimanta: lunarMonthInfo.purnimanta,
+                adhika: lunarMonthInfo.adhika
+            };
             
             // Calculate Paksha
             const paksha = this.calculatePaksha(sunPos.longitude, moonPos.longitude);
             
             // Calculate Samvata years
-            const samvata = this.calculateSamvata(inputDate);
+            const samvata = this.calculateSamvata(localDay.year, localDay.month, lunarMonthInfo.index);
             
             // Calculate sun and moon signs
             const sunsign = this.calculateSunSign(sunPos.longitude);
@@ -175,8 +218,8 @@ export class EnhancedPanchanga {
             const suryaNakshatra = this.ephemeris.calculateNakshatra(sunPos.longitude);
             
             // Calculate seasons and Ayana
-            const ritu = this.calculateRitu(sunPos.longitude);
-            const ayana = this.calculateAyana(sunPos.longitude);
+            const ritu = this.calculateRitu(tropicalSun.longitude, lunarMonthInfo.index);
+            const ayana = this.calculateAyana(tropicalSun.longitude, sunPos.longitude);
 
             return {
                 date: inputDate,
@@ -211,42 +254,40 @@ export class EnhancedPanchanga {
                 kalam
             };
         } catch (error) {
-            console.error('Error calculating Enhanced Panchanga:', error);
-            throw error;
+            throw new Error(`Panchanga calculation failed: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
 
-    private calculateTimeIntervals(sunrise: Date | null, sunset: Date | null) {
+    private toDuration(milliseconds: number): { hours: number; minutes: number; seconds: number } {
+        const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
+        return {
+            hours: Math.floor(totalSeconds / 3600),
+            minutes: Math.floor((totalSeconds % 3600) / 60),
+            seconds: totalSeconds % 60
+        };
+    }
+
+    private calculateTimeIntervals(sunrise: Date | null, sunset: Date | null, nextSunrise: Date | null) {
         let dinamana = { hours: 12, minutes: 0, seconds: 0 };
         let ratrimana = { hours: 12, minutes: 0, seconds: 0 };
         let madhyahna: Date | null = null;
 
         if (sunrise && sunset) {
             const dayDuration = sunset.getTime() - sunrise.getTime();
-            const totalHours = dayDuration / (1000 * 60 * 60);
-            
-            dinamana = {
-                hours: Math.floor(totalHours),
-                minutes: Math.floor((totalHours % 1) * 60),
-                seconds: Math.floor(((totalHours % 1) * 60 % 1) * 60)
-            };
+            // Night runs from sunset to the next sunrise
+            const nightDuration = nextSunrise
+                ? nextSunrise.getTime() - sunset.getTime()
+                : 24 * 60 * 60 * 1000 - dayDuration;
 
-            const nightDuration = 24 * 60 * 60 * 1000 - dayDuration;
-            const nightHours = nightDuration / (1000 * 60 * 60);
-            
-            ratrimana = {
-                hours: Math.floor(nightHours),
-                minutes: Math.floor((nightHours % 1) * 60),
-                seconds: Math.floor(((nightHours % 1) * 60 % 1) * 60)
-            };
-
+            dinamana = this.toDuration(dayDuration);
+            ratrimana = this.toDuration(nightDuration);
             madhyahna = new Date(sunrise.getTime() + dayDuration / 2);
         }
 
         return { dinamana, ratrimana, madhyahna };
     }
 
-    private calculateKalamPeriods(sunrise: Date | null, sunset: Date | null, date: Date) {
+    private calculateKalamPeriods(sunrise: Date | null, sunset: Date | null, dayOfWeek: number) {
         if (!sunrise || !sunset) {
             return {
                 rahu: { start: null, end: null },
@@ -255,29 +296,24 @@ export class EnhancedPanchanga {
             };
         }
 
+        // The day (sunrise to sunset) is split into 8 equal parts; each weekday
+        // assigns one part (0-based below) to each Kalam.
         const dayLength = sunset.getTime() - sunrise.getTime();
         const oneEighth = dayLength / 8;
-        const dayOfWeek = date.getDay();
+        const period = (part: number) => ({
+            start: new Date(sunrise.getTime() + part * oneEighth),
+            end: new Date(sunrise.getTime() + (part + 1) * oneEighth)
+        });
 
-        // Rahu Kaal periods based on weekday
-        const rahuPeriods = [4, 1, 6, 3, 2, 5, 0]; // Sun, Mon, Tue, Wed, Thu, Fri, Sat
-        const rahuStart = new Date(sunrise.getTime() + rahuPeriods[dayOfWeek] * oneEighth);
-        const rahuEnd = new Date(rahuStart.getTime() + oneEighth);
-
-        // Gulikai Kaal periods
-        const gulikaiPeriods = [6, 4, 2, 1, 3, 0, 5];
-        const gulikaiStart = new Date(sunrise.getTime() + gulikaiPeriods[dayOfWeek] * oneEighth);
-        const gulikaiEnd = new Date(gulikaiStart.getTime() + oneEighth);
-
-        // Yamaganda periods
-        const yamagandaPeriods = [5, 3, 1, 4, 6, 2, 0];
-        const yamagandaStart = new Date(sunrise.getTime() + yamagandaPeriods[dayOfWeek] * oneEighth);
-        const yamagandaEnd = new Date(yamagandaStart.getTime() + oneEighth);
+        //                      Sun Mon Tue Wed Thu Fri Sat
+        const rahuPeriods =      [7, 1, 6, 4, 5, 3, 2];
+        const gulikaiPeriods =   [6, 5, 4, 3, 2, 1, 0];
+        const yamagandaPeriods = [4, 3, 2, 1, 0, 6, 5];
 
         return {
-            rahu: { start: rahuStart, end: rahuEnd },
-            gulikai: { start: gulikaiStart, end: gulikaiEnd },
-            yamaganda: { start: yamagandaStart, end: yamagandaEnd }
+            rahu: period(rahuPeriods[dayOfWeek]),
+            gulikai: period(gulikaiPeriods[dayOfWeek]),
+            yamaganda: period(yamagandaPeriods[dayOfWeek])
         };
     }
 
@@ -296,36 +332,42 @@ export class EnhancedPanchanga {
         return (positionInYoga / yogaWidth) * 100;
     }
 
-    private calculateVara(date: Date): { vara: number; name: string } {
-        const varaNumber = date.getDay();
-        return {
-            vara: varaNumber,
-            name: this.varaNames[varaNumber]
-        };
-    }
-
     private calculateMoonPhase(sunLongitude: number, moonLongitude: number): string {
         const elongation = normalizeAngle(moonLongitude - sunLongitude);
-        
-        if (elongation < 45) return 'New Moon';
-        if (elongation < 90) return 'Waxing Crescent';
-        if (elongation < 135) return 'First Quarter';
-        if (elongation < 180) return 'Waxing Gibbous';
-        if (elongation < 225) return 'Full Moon';
-        if (elongation < 270) return 'Waning Gibbous';
-        if (elongation < 315) return 'Last Quarter';
-        return 'Waning Crescent';
+        const phases = [
+            'New Moon', 'Waxing Crescent', 'First Quarter', 'Waxing Gibbous',
+            'Full Moon', 'Waning Gibbous', 'Last Quarter', 'Waning Crescent'
+        ];
+        // Each phase is a 45° band centred on its exact point (0°, 45°, 90°, ...)
+        return phases[Math.floor(normalizeAngle(elongation + 22.5) / 45)];
     }
 
-    private calculateLunarMonth(sunLongitude: number, moonLongitude: number): { amanta: string; purnimanta: string } {
-        // Simplified lunar month calculation based on Sun's position
-        const sunRashi = Math.floor(sunLongitude / 30);
-        const amantaIndex = sunRashi;
-        const purniIndex = (sunRashi + 1) % 12;
-        
+    /**
+     * Lunar month by the standard rule: an Amanta month runs from new moon to new moon
+     * and is named after the sidereal sign the Sun is in at its starting new moon
+     * (Sun in Meena -> Chaitra, Mesha -> Vaisakha, ...). If the Sun does not change
+     * sign before the next new moon the month is Adhika (intercalary).
+     * The Purnimanta month runs full moon to full moon, so in Krishna Paksha it is
+     * already the following month.
+     */
+    private calculateLunarMonth(
+        time: Date,
+        isWaxing: boolean
+    ): { amanta: string; purnimanta: string; adhika: boolean; index: number } {
+        const previousNewMoon = this.transitionCalculator.findPreviousNewMoon(time);
+        const nextNewMoon = this.transitionCalculator.findNextNewMoon(time);
+        const rashiAtStart = Math.floor(this.ephemeris.calculateSiderealPosition(previousNewMoon, 'Sun').longitude / 30);
+        const rashiAtEnd = Math.floor(this.ephemeris.calculateSiderealPosition(nextNewMoon, 'Sun').longitude / 30);
+
+        const adhika = rashiAtStart === rashiAtEnd;
+        const index = (rashiAtStart + 1) % 12;
+        const purnimantaIndex = isWaxing || adhika ? index : (index + 1) % 12;
+
         return {
-            amanta: this.lunarMonths[amantaIndex],
-            purnimanta: this.lunarMonths[purniIndex]
+            amanta: this.lunarMonths[index],
+            purnimanta: this.lunarMonths[purnimantaIndex],
+            adhika,
+            index
         };
     }
 
@@ -334,13 +376,28 @@ export class EnhancedPanchanga {
         return elongation < 180 ? 'Shukla' : 'Krishna';
     }
 
-    private calculateSamvata(date: Date): { shaka: number; vikrama: number; gujarati: number; name: string } {
-        const year = date.getFullYear();
+    /**
+     * Era years. Shaka and Vikrama years change at Chaitra Shukla Pratipada; the
+     * Gujarati (Kartikadi) Vikrama year changes at Kartika Shukla Pratipada.
+     * `name` is the Samvatsara of the Vikrama year (North Indian reckoning).
+     */
+    private calculateSamvata(
+        year: number,
+        month: number,
+        amantaMonthIndex: number
+    ): { shaka: number; vikrama: number; gujarati: number; name: string } {
+        // January-April dates still in Pausha/Magha/Phalguna belong to the previous lunar year
+        const beforeNewYear = month <= 4 && amantaMonthIndex >= 9;
+        const shaka = year - (beforeNewYear ? 79 : 78);
+        const vikrama = year + (beforeNewYear ? 56 : 57);
+        // Chaitra..Ashwin (index 0-6) fall before the Kartika new year
+        const gujarati = amantaMonthIndex <= 6 ? vikrama - 1 : vikrama;
+
         return {
-            shaka: year - 78,
-            vikrama: year + 57,
-            gujarati: year - 57,
-            name: 'Kalayukta' // Simplified - actual calculation requires more complex logic
+            shaka,
+            vikrama,
+            gujarati,
+            name: this.samvatsaras[(vikrama + 9) % 60]
         };
     }
 
@@ -356,20 +413,27 @@ export class EnhancedPanchanga {
         return rashis[Math.floor(moonLongitude / 30)];
     }
 
-    private calculateRitu(sunLongitude: number): { drik: string; vedic: string } {
-        // Simplified season calculation
-        const season = Math.floor((sunLongitude / 60) % 6);
+    /**
+     * Drik Ritu follows the tropical Sun (Vasanta begins at tropical Meena, 330°);
+     * Vedic Ritu follows the lunar months (Chaitra-Vaisakha = Vasanta, ...).
+     */
+    private calculateRitu(tropicalSunLongitude: number, amantaMonthIndex: number): { drik: string; vedic: string } {
         return {
-            drik: this.seasons[season],
-            vedic: this.seasons[season]
+            drik: this.seasons[Math.floor(normalizeAngle(tropicalSunLongitude + 30) / 60)],
+            vedic: this.seasons[Math.floor(amantaMonthIndex / 2)]
         };
     }
 
-    private calculateAyana(sunLongitude: number): { drik: string; vedic: string } {
-        const ayana = sunLongitude >= 180 ? 'Dakshinayana' : 'Uttarayana';
+    /**
+     * Uttarayana is the Sun's northward course from Makara (270°) to Mithuna (90°).
+     * Drik uses the tropical Sun (solstices), Vedic the sidereal Sun (Makara Sankranti).
+     */
+    private calculateAyana(tropicalSunLongitude: number, siderealSunLongitude: number): { drik: string; vedic: string } {
+        const ayanaOf = (longitude: number) =>
+            longitude >= 90 && longitude < 270 ? 'Dakshinayana' : 'Uttarayana';
         return {
-            drik: ayana,
-            vedic: ayana
+            drik: ayanaOf(tropicalSunLongitude),
+            vedic: ayanaOf(siderealSunLongitude)
         };
     }
 }

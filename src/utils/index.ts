@@ -1,7 +1,7 @@
 /**
  * Utility functions for astronomical calculations
  */
-import { format, formatInTimeZone } from 'date-fns-tz';
+import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 
 /**
  * Format date as UTC string (ISO format)
@@ -161,4 +161,83 @@ export function normalizeAngle(angle: number): number {
         normalized += 360;
     }
     return normalized;
+}
+
+/**
+ * Signed smallest difference a - b in degrees, in the range (-180, 180]
+ */
+export function angleDifference(a: number, b: number): number {
+    let diff = (a - b) % 360;
+    if (diff > 180) diff -= 360;
+    if (diff <= -180) diff += 360;
+    return diff;
+}
+
+/**
+ * Check that a string is a valid IANA timezone identifier
+ */
+export function isValidTimezone(timezone: string): boolean {
+    try {
+        new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export interface LocalDateParts {
+    year: number;
+    /** 1-12 */
+    month: number;
+    /** 1-31 */
+    day: number;
+    /** 0 = Sunday ... 6 = Saturday */
+    weekday: number;
+}
+
+/**
+ * Calendar date and weekday of an instant as seen in a timezone
+ */
+export function getLocalDateParts(date: Date, timezone: string = 'UTC'): LocalDateParts {
+    const [year, month, day, isoWeekday] = formatInTimeZone(date, timezone, 'yyyy-MM-dd-i')
+        .split('-')
+        .map(Number);
+    return { year, month, day, weekday: isoWeekday % 7 };
+}
+
+/**
+ * The instant at which the local civil day containing `date` begins in a timezone
+ */
+export function startOfLocalDay(date: Date, timezone: string = 'UTC'): Date {
+    const localDate = formatInTimeZone(date, timezone, 'yyyy-MM-dd');
+    return fromZonedTime(`${localDate}T00:00:00`, timezone);
+}
+
+/**
+ * Parse a date string. Strings that carry their own offset (or "Z") are taken as-is;
+ * date-only strings and date-times without an offset are interpreted as wall-clock
+ * time in the given timezone. A date-only string resolves to local noon so that it
+ * always falls inside the intended civil day.
+ * @returns the parsed Date, or null if the string is not a valid date
+ */
+export function parseDateInTimezone(input: string, timezone: string = 'UTC'): Date | null {
+    const text = input.trim();
+    let date: Date;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+        date = fromZonedTime(`${text}T12:00:00`, timezone);
+    } else if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text)) {
+        date = fromZonedTime(text.replace(' ', 'T'), timezone);
+    } else {
+        date = new Date(text);
+    }
+    return isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * Human-readable coordinates, e.g. "49.888°N, 119.496°W"
+ */
+export function formatCoordinates(latitude: number, longitude: number): string {
+    const lat = `${Math.abs(latitude)}°${latitude >= 0 ? 'N' : 'S'}`;
+    const lng = `${Math.abs(longitude)}°${longitude >= 0 ? 'E' : 'W'}`;
+    return `${lat}, ${lng}`;
 }

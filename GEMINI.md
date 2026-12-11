@@ -19,8 +19,8 @@ This is `@bidyashish/panchang`, a comprehensive TypeScript/JavaScript library fo
 - `npm run test:run` - Run tests once without watch mode
 
 ### Development
-- `npm run dev` - Run development server with ts-node
-- `npm start` - Start the built application
+- `npm run typecheck` - Type-check the sources
+- `npm start` - Run the built CLI (`dist/cli.js`)
 - `npm run example` - Run the usage example
 
 ### Publishing
@@ -80,7 +80,7 @@ The project uses a custom esbuild configuration (`build.js`) that:
 ### Dependencies
 
 - **Runtime**: `swisseph` (Swiss Ephemeris for astronomical calculations)
-- **Dev**: TypeScript, Vitest for testing, esbuild for bundling, ts-node for development
+- **Dev**: TypeScript, Vitest for testing, esbuild for bundling
 
 ### Testing
 

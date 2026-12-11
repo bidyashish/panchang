@@ -290,42 +290,23 @@ export class Planetary {
         const karanaArc = 6; // degrees
         let karanaIndex = Math.floor(elongation / karanaArc);
 
-        // Handle the cyclic nature of karanas properly
-        // In a lunar month, there are 60 karanas total:
-        // Karana 1: Kimstughna (fixed) - Shukla Pratipada, 1st half
-        // Karanas 2-58: 7 movable karanas (Bava-Vishti) repeating in 8+ cycles
-        // Karana 59: Shakuni (fixed) - Krishna Chaturdashi, 2nd half
-        // Karana 60: Chatushpada (fixed) - Amavasya, 1st half
-        // (Some systems include Naga as Karana 60 or after Chatushpada)
+        // A lunar month has 60 karanas (index 0-59 here):
+        //   0      Kimstughna (fixed)  - first half of Shukla Pratipada
+        //   1-56   the 7 movable karanas Bava..Vishti, repeated 8 times
+        //   57     Shakuni (fixed)     - second half of Krishna Chaturdashi
+        //   58     Chatushpada (fixed) - first half of Amavasya
+        //   59     Naga (fixed)        - second half of Amavasya
+        karanaIndex = Math.max(0, Math.min(59, karanaIndex));
 
         let finalIndex: number;
-        let karanaNumber: number;
-
         if (karanaIndex === 0) {
-            // First karana: Kimstughna (fixed)
-            finalIndex = 10; // Index in karanaNames array
-            karanaNumber = 1;
-        } else if (karanaIndex < 58) {
-            // Movable karanas (2-58): cycle through Bava to Vishti
-            // Formula: (karanaIndex - 1) % 7 gives us the cyclic pattern starting with Bava
+            finalIndex = 10;
+        } else if (karanaIndex <= 56) {
             finalIndex = (karanaIndex - 1) % 7;
-            karanaNumber = karanaIndex + 1;
-        } else if (karanaIndex === 58) {
-            // Karana 59: Shakuni (fixed)
-            finalIndex = 7;
-            karanaNumber = 59;
-        } else if (karanaIndex === 59) {
-            // Karana 60: Chatushpada (fixed)
-            finalIndex = 8;
-            karanaNumber = 60;
         } else {
-            // Beyond normal range - use Naga as fallback
-            finalIndex = 9;
-            karanaNumber = 60;
+            finalIndex = karanaIndex - 50; // 57 -> Shakuni, 58 -> Chatushpada, 59 -> Naga
         }
-
-        // Ensure we don't go beyond array bounds
-        finalIndex = Math.min(Math.max(0, finalIndex), karanaNames.length - 1);
+        const karanaNumber = karanaIndex + 1;
 
         return {
             karana: karanaNumber,

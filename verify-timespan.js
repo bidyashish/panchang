@@ -240,7 +240,7 @@ console.log('   • Use the SAME latitude/longitude/timezone');
 console.log('   • Check values at SUNRISE time (not midnight)');
 console.log('   • Paksha should match (Shukla/Krishna)');
 console.log('');
-console.log('4. Expected accuracy: 80% (4 out of 5 elements match)');
+console.log('4. All five elements should match');
 console.log('');
 console.log('📝 Notes:');
 console.log('   • Karana can be off by 1 due to calculation timing differences');

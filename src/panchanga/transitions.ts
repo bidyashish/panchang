@@ -1,11 +1,23 @@
 /**
  * Transition Time Calculations for Panchanga Elements
- * Calculates when current Tithi, Nakshatra, Yoga, and Karana end
+ * Calculates when Tithi, Nakshatra, Yoga and Karana begin and end
  */
 
 import { Ephemeris } from '../calculations/ephemeris';
 import { Planetary } from '../calculations/planetary';
 import { Location } from '../types/astronomical';
+import { normalizeAngle, angleDifference } from '../utils/index';
+
+const MS_PER_DAY = 86400000;
+
+type AngleKind = 'elongation' | 'moon' | 'yoga';
+
+const SEGMENT_WIDTH = {
+    tithi: 12,
+    karana: 6,
+    nakshatra: 360 / 27,
+    yoga: 360 / 27
+};
 
 export class TransitionCalculator {
     private ephemeris: Ephemeris;
@@ -17,159 +29,78 @@ export class TransitionCalculator {
     }
 
     /**
-     * Calculate when current Tithi ends
+     * Calculate when the Tithi current at `date` ends
      */
-    calculateTithiEndTime(date: Date, location: Location): Date | null {
-        try {
-            // Get current Sun and Moon positions
-            const sunPos = this.ephemeris.calculateSiderealPosition(date, 'Sun');
-            const moonPos = this.ephemeris.calculateSiderealPosition(date, 'Moon');
-            
-            const currentTithi = this.planetary.calculateTithi(sunPos.longitude, moonPos.longitude);
-            const currentTithiNum = currentTithi.tithi;
-            
-            // Each Tithi is 12 degrees of Moon's motion relative to Sun
-            const targetElongation = (currentTithiNum % 30) * 12;
-            const nextTargetElongation = ((currentTithiNum % 30) + 1) * 12;
-            
-            // Search for when the next Tithi begins (binary search approach)
-            return this.findTransitionTime(
-                date,
-                location,
-                'tithi',
-                nextTargetElongation,
-                24 * 60 * 60 * 1000 // Search within next 24 hours
-            );
-        } catch (error) {
-            console.warn('Could not calculate Tithi end time:', error);
-            return null;
-        }
+    calculateTithiEndTime(date: Date, location?: Location): Date | null {
+        return this.safely('Tithi end time', () => this.segmentBoundary('elongation', SEGMENT_WIDTH.tithi, date, 'end'));
     }
 
     /**
-     * Calculate when current Nakshatra ends
+     * Calculate when the Tithi current at `date` began
      */
-    calculateNakshatraEndTime(date: Date, location: Location): Date | null {
-        try {
-            const moonPos = this.ephemeris.calculateSiderealPosition(date, 'Moon');
-            const currentNakshatra = this.ephemeris.calculateNakshatra(moonPos.longitude);
-            const currentNakshatraNum = currentNakshatra.nakshatra;
-            
-            // Each Nakshatra is 13.33333... degrees (800/60)
-            const nakshatraWidth = 360 / 27; // 13.333... degrees
-            const nextNakshatraBoundary = ((currentNakshatraNum % 27) + 1) * nakshatraWidth;
-            
-            return this.findMoonTransition(
-                date,
-                location,
-                nextNakshatraBoundary,
-                3 * 24 * 60 * 60 * 1000 // Search within next 3 days (max time for Moon to move 13+ degrees)
-            );
-        } catch (error) {
-            console.warn('Could not calculate Nakshatra end time:', error);
-            return null;
-        }
+    calculateTithiStartTime(date: Date, location?: Location): Date | null {
+        return this.safely('Tithi start time', () => this.segmentBoundary('elongation', SEGMENT_WIDTH.tithi, date, 'start'));
     }
 
     /**
-     * Calculate when current Yoga ends
+     * Calculate when the Nakshatra current at `date` ends
      */
-    calculateYogaEndTime(date: Date, location: Location): Date | null {
-        try {
-            const sunPos = this.ephemeris.calculateSiderealPosition(date, 'Sun');
-            const moonPos = this.ephemeris.calculateSiderealPosition(date, 'Moon');
-            const currentYoga = this.planetary.calculateYoga(sunPos.longitude, moonPos.longitude);
-            const currentYogaNum = currentYoga.yoga;
-            
-            // Each Yoga is 13.33333... degrees of combined Sun-Moon motion
-            const yogaWidth = 360 / 27; // 13.333... degrees
-            const nextYogaBoundary = ((currentYogaNum % 27) + 1) * yogaWidth;
-            
-            return this.findTransitionTime(
-                date,
-                location,
-                'yoga',
-                nextYogaBoundary,
-                24 * 60 * 60 * 1000 // Search within next 24 hours
-            );
-        } catch (error) {
-            console.warn('Could not calculate Yoga end time:', error);
-            return null;
-        }
+    calculateNakshatraEndTime(date: Date, location?: Location): Date | null {
+        return this.safely('Nakshatra end time', () => this.segmentBoundary('moon', SEGMENT_WIDTH.nakshatra, date, 'end'));
     }
 
     /**
-     * Calculate when current Karana ends
+     * Calculate when the Nakshatra current at `date` began
      */
-    calculateKaranaEndTime(date: Date, location: Location): Date | null {
-        try {
-            const sunPos = this.ephemeris.calculateSiderealPosition(date, 'Sun');
-            const moonPos = this.ephemeris.calculateSiderealPosition(date, 'Moon');
-            const currentKarana = this.planetary.calculateKarana(sunPos.longitude, moonPos.longitude);
-            
-            // Karana changes twice per Tithi (every 6 degrees of Moon-Sun elongation)
-            const currentElongation = this.calculateMoonSunElongation(date);
-            const nextKaranaBoundary = Math.ceil(currentElongation / 6) * 6;
-            
-            return this.findTransitionTime(
-                date,
-                location,
-                'karana',
-                nextKaranaBoundary,
-                12 * 60 * 60 * 1000 // Search within next 12 hours (max half Tithi duration)
-            );
-        } catch (error) {
-            console.warn('Could not calculate Karana end time:', error);
-            return null;
-        }
+    calculateNakshatraStartTime(date: Date, location?: Location): Date | null {
+        return this.safely('Nakshatra start time', () => this.segmentBoundary('moon', SEGMENT_WIDTH.nakshatra, date, 'start'));
     }
 
     /**
-     * Calculate specific time-based Karana transitions for the day
+     * Calculate when the Yoga current at `date` ends
      */
-    calculateKaranaTransitions(date: Date, location: Location): Array<{ karana: string; startTime: Date; endTime: Date | null }> {
+    calculateYogaEndTime(date: Date, location?: Location): Date | null {
+        return this.safely('Yoga end time', () => this.segmentBoundary('yoga', SEGMENT_WIDTH.yoga, date, 'end'));
+    }
+
+    /**
+     * Calculate when the Karana current at `date` ends
+     */
+    calculateKaranaEndTime(date: Date, location?: Location): Date | null {
+        return this.safely('Karana end time', () => this.segmentBoundary('elongation', SEGMENT_WIDTH.karana, date, 'end'));
+    }
+
+    /**
+     * List every Karana that is in effect between `start` and `end`
+     * (default: the 24 hours following `start`), with exact start and end times.
+     */
+    calculateKaranaTransitions(
+        start: Date,
+        location?: Location,
+        end?: Date
+    ): Array<{ karana: string; startTime: Date; endTime: Date | null }> {
         const transitions: Array<{ karana: string; startTime: Date; endTime: Date | null }> = [];
-        
+        const windowEnd = end ? end.getTime() : start.getTime() + MS_PER_DAY;
+
         try {
-            // Start from midnight of the given date
-            const startOfDay = new Date(date);
-            startOfDay.setHours(0, 0, 0, 0);
-            
-            // Check every hour throughout the day for Karana changes
-            let currentTime = new Date(startOfDay);
-            let sunPos = this.ephemeris.calculateSiderealPosition(currentTime, 'Sun');
-            let moonPos = this.ephemeris.calculateSiderealPosition(currentTime, 'Moon');
-            let currentKarana = this.planetary.calculateKarana(sunPos.longitude, moonPos.longitude);
-            let transitionStart = new Date(currentTime);
-            
-            for (let hour = 1; hour <= 24; hour++) {
-                currentTime = new Date(startOfDay.getTime() + hour * 60 * 60 * 1000);
-                sunPos = this.ephemeris.calculateSiderealPosition(currentTime, 'Sun');
-                moonPos = this.ephemeris.calculateSiderealPosition(currentTime, 'Moon');
-                const newKarana = this.planetary.calculateKarana(sunPos.longitude, moonPos.longitude);
-                
-                if (newKarana.name !== currentKarana.name) {
-                    // Karana changed, record the transition
-                    transitions.push({
-                        karana: currentKarana.name,
-                        startTime: transitionStart,
-                        endTime: new Date(currentTime)
-                    });
-                    
-                    currentKarana = newKarana;
-                    transitionStart = new Date(currentTime);
-                }
+            let startTime = this.segmentBoundary('elongation', SEGMENT_WIDTH.karana, start, 'start');
+            // Sample each karana safely inside its span, never on a boundary
+            let probe = start;
+
+            for (let i = 0; i < 8; i++) {
+                const endTime = this.segmentBoundary('elongation', SEGMENT_WIDTH.karana, probe, 'end');
+                const middle = new Date((Math.max(startTime.getTime(), probe.getTime()) + endTime.getTime()) / 2);
+                const sunPos = this.ephemeris.calculateSiderealPosition(middle, 'Sun');
+                const moonPos = this.ephemeris.calculateSiderealPosition(middle, 'Moon');
+                const karana = this.planetary.calculateKarana(sunPos.longitude, moonPos.longitude);
+
+                transitions.push({ karana: karana.name, startTime, endTime });
+
+                if (endTime.getTime() >= windowEnd) break;
+                startTime = endTime;
+                probe = new Date(endTime.getTime() + 60000);
             }
-            
-            // Add the final Karana of the day
-            if (currentKarana) {
-                transitions.push({
-                    karana: currentKarana.name,
-                    startTime: transitionStart,
-                    endTime: null // Continues into next day
-                });
-            }
-            
+
             return transitions;
         } catch (error) {
             console.warn('Could not calculate Karana transitions:', error);
@@ -178,100 +109,81 @@ export class TransitionCalculator {
     }
 
     /**
-     * Generic transition finder using binary search
+     * Most recent new moon (Amavasya end) at or before `date`
      */
-    private findTransitionTime(
-        startDate: Date,
-        location: Location,
-        elementType: 'tithi' | 'yoga' | 'karana',
-        targetValue: number,
-        searchDuration: number
-    ): Date | null {
-        let left = startDate.getTime();
-        let right = startDate.getTime() + searchDuration;
-        const precision = 60 * 1000; // 1 minute precision
-        
-        while (right - left > precision) {
-            const mid = Math.floor((left + right) / 2);
-            const midDate = new Date(mid);
-            
-            let currentValue: number;
-            
-            switch (elementType) {
-                case 'tithi':
-                    currentValue = this.calculateMoonSunElongation(midDate);
-                    break;
-                case 'yoga':
-                    currentValue = this.calculateSunMoonCombinedMotion(midDate);
-                    break;
-                case 'karana':
-                    currentValue = this.calculateMoonSunElongation(midDate);
-                    break;
-                default:
-                    return null;
-            }
-            
-            if (currentValue < targetValue) {
-                left = mid;
-            } else {
-                right = mid;
-            }
+    findPreviousNewMoon(date: Date): Date {
+        const { value, rate } = this.angleAt('elongation', date.getTime());
+        return this.solve('elongation', 0, date.getTime() - (value / rate) * MS_PER_DAY);
+    }
+
+    /**
+     * First new moon (Amavasya end) after `date`
+     */
+    findNextNewMoon(date: Date): Date {
+        const { value, rate } = this.angleAt('elongation', date.getTime());
+        return this.solve('elongation', 0, date.getTime() + ((360 - value) / rate) * MS_PER_DAY);
+    }
+
+    private safely(label: string, fn: () => Date): Date | null {
+        try {
+            return fn();
+        } catch (error) {
+            console.warn(`Could not calculate ${label}:`, error);
+            return null;
         }
-        
-        return new Date(right);
     }
 
     /**
-     * Find Moon position transition (for Nakshatra changes)
+     * Value (degrees, 0-360) and rate of change (degrees/day) of the angle that
+     * drives a Panchanga element:
+     *   elongation = Moon - Sun   (Tithi, Karana)
+     *   moon       = Moon         (Nakshatra)
+     *   yoga       = Moon + Sun   (Yoga)
      */
-    private findMoonTransition(
-        startDate: Date,
-        location: Location,
-        targetLongitude: number,
-        searchDuration: number
-    ): Date | null {
-        let left = startDate.getTime();
-        let right = startDate.getTime() + searchDuration;
-        const precision = 60 * 1000; // 1 minute precision
-        
-        while (right - left > precision) {
-            const mid = Math.floor((left + right) / 2);
-            const midDate = new Date(mid);
-            
-            const moonPos = this.ephemeris.calculateSiderealPosition(midDate, 'Moon');
-            const currentLongitude = moonPos.longitude;
-            
-            if (currentLongitude < targetLongitude) {
-                left = mid;
-            } else {
-                right = mid;
-            }
+    private angleAt(kind: AngleKind, timeMs: number): { value: number; rate: number } {
+        const date = new Date(timeMs);
+        const moon = this.ephemeris.calculateSiderealPositionWithSpeed(date, 'Moon');
+        if (kind === 'moon') {
+            return { value: moon.longitude, rate: moon.longitudeSpeed };
         }
-        
-        return new Date(right);
+        const sun = this.ephemeris.calculateSiderealPositionWithSpeed(date, 'Sun');
+        if (kind === 'elongation') {
+            return {
+                value: normalizeAngle(moon.longitude - sun.longitude),
+                rate: moon.longitudeSpeed - sun.longitudeSpeed
+            };
+        }
+        return {
+            value: normalizeAngle(moon.longitude + sun.longitude),
+            rate: moon.longitudeSpeed + sun.longitudeSpeed
+        };
     }
 
     /**
-     * Calculate Moon-Sun elongation (for Tithi and Karana)
+     * Start or end of the segment (of `width` degrees) that the angle is in at `date`.
+     * All three angles only ever increase, so the end lies after `date` and the start before.
      */
-    private calculateMoonSunElongation(date: Date): number {
-        const sunPos = this.ephemeris.calculateSiderealPosition(date, 'Sun');
-        const moonPos = this.ephemeris.calculateSiderealPosition(date, 'Moon');
-        
-        let elongation = moonPos.longitude - sunPos.longitude;
-        if (elongation < 0) elongation += 360;
-        
-        return elongation;
+    private segmentBoundary(kind: AngleKind, width: number, date: Date, edge: 'start' | 'end'): Date {
+        const t0 = date.getTime();
+        const { value, rate } = this.angleAt(kind, t0);
+        const index = Math.floor(value / width + 1e-9);
+        const target = (edge === 'end' ? index + 1 : index) * width;
+        const guess = t0 + ((target - value) / rate) * MS_PER_DAY;
+        return this.solve(kind, normalizeAngle(target), guess);
     }
 
     /**
-     * Calculate combined Sun-Moon motion (for Yoga)
+     * Newton iteration for the instant near `guessMs` at which the angle equals `target`.
+     * Converges to well under a second.
      */
-    private calculateSunMoonCombinedMotion(date: Date): number {
-        const sunPos = this.ephemeris.calculateSiderealPosition(date, 'Sun');
-        const moonPos = this.ephemeris.calculateSiderealPosition(date, 'Moon');
-        
-        let combined = sunPos.longitude + moonPos.longitude;
-        return combined % 360;
+    private solve(kind: AngleKind, target: number, guessMs: number): Date {
+        let t = guessMs;
+        for (let i = 0; i < 30; i++) {
+            const { value, rate } = this.angleAt(kind, t);
+            const diff = angleDifference(target, value);
+            if (Math.abs(diff) < 1e-7) break;
+            t += (diff / rate) * MS_PER_DAY;
+        }
+        return new Date(Math.round(t));
     }
 }

@@ -11,6 +11,7 @@ import {
     formatDateInTimezone,
     formatTimeInTimezone,
     formatTimeRangeInTimezone,
+    formatCoordinates,
     getFormattedDateInfo,
     FormattedDateInfo
 } from './utils/index';
@@ -93,6 +94,8 @@ export interface PanchangaOutput {
         number: number;
         endTime?: Date | null; // When this karana ends
     };
+    /** Every karana in effect from this sunrise to the next, with exact times */
+    karanaTransitions: Array<{ karana: string; startTime: Date; endTime: Date | null }>;
     /** Moon phase description */
     moonPhase: string;
     /** Sunrise time */
@@ -113,6 +116,7 @@ export interface PanchangaOutput {
     lunarMonth: {
         amanta: string;  // Month ending with new moon
         purnimanta: string;  // Month ending with full moon
+        adhika: boolean;  // True in an intercalary (Adhika) month
     };
     /** Current samvat (era) year */
     samvata: {
@@ -298,19 +302,20 @@ export class AstronomicalCalculator {
                 number: panchangaData.nakshatra.nakshatra,
                 pada: panchangaData.nakshatra.pada,
                 endTime: panchangaData.nakshatra.endTime,
-                percentage: 0 // Will be calculated by panchanga module if available
+                percentage: panchangaData.nakshatra.percentage
             },
             yoga: {
                 name: panchangaData.yoga.name,
                 number: panchangaData.yoga.yoga,
                 endTime: panchangaData.yoga.endTime,
-                percentage: 0 // Will be calculated by panchanga module if available
+                percentage: panchangaData.yoga.percentage
             },
             karana: {
                 name: panchangaData.karana.name,
                 number: panchangaData.karana.karana,
                 endTime: panchangaData.karana.endTime
             },
+            karanaTransitions: panchangaData.karanaTransitions,
             moonPhase: panchangaData.moonPhase,
             sunrise: panchangaData.sunrise,
             sunset: panchangaData.sunset,
@@ -321,7 +326,8 @@ export class AstronomicalCalculator {
             ratrimana: panchangaData.ratrimana || { hours: 12, minutes: 0, seconds: 0 },
             lunarMonth: panchangaData.lunarMonth || {
                 amanta: 'Unknown',
-                purnimanta: 'Unknown'
+                purnimanta: 'Unknown',
+                adhika: false
             },
             samvata: panchangaData.samvata || {
                 shaka: 0,
@@ -408,14 +414,15 @@ export class AstronomicalCalculator {
         const timezoneLabel = useLocalTimezone ? ` (${timezone})` : ' UTC';
         
         let report = `\n=== COMPREHENSIVE PANCHANGA REPORT ===\n`;
-        report += `Date: ${panchanga.date.toDateString()}\n`;
+        report += `Date: ${formatDateInTimezone(panchanga.date, panchanga.location.timezone, 'EEE MMM dd yyyy')}\n`;
         
         // Location information
+        const coordinates = formatCoordinates(panchanga.location.latitude, panchanga.location.longitude);
         if (panchanga.location.name) {
             report += `Location: ${panchanga.location.name}\n`;
-            report += `Coordinates: ${panchanga.location.latitude}°N, ${panchanga.location.longitude}°E\n`;
+            report += `Coordinates: ${coordinates}\n`;
         } else {
-            report += `Location: ${panchanga.location.latitude}°N, ${panchanga.location.longitude}°E\n`;
+            report += `Location: ${coordinates}\n`;
         }
         
         report += `Timezone: ${panchanga.location.timezone}\n`;
@@ -454,10 +461,11 @@ export class AstronomicalCalculator {
         
         // Calendar information
         report += `CALENDAR INFORMATION:\n`;
-        report += `LUNAR MONTH (Amanta): ${panchanga.lunarMonth.amanta}\n`;
-        report += `LUNAR MONTH (Purnimanta): ${panchanga.lunarMonth.purnimanta}\n`;
+        const adhikaLabel = panchanga.lunarMonth.adhika ? ' (Adhika)' : '';
+        report += `LUNAR MONTH (Amanta): ${panchanga.lunarMonth.amanta}${adhikaLabel}\n`;
+        report += `LUNAR MONTH (Purnimanta): ${panchanga.lunarMonth.purnimanta}${adhikaLabel}\n`;
         report += `SHAKA SAMVAT: ${panchanga.samvata.shaka}\n`;
-        report += `VIKRAMA SAMVAT: ${panchanga.samvata.vikrama}\n`;
+        report += `VIKRAMA SAMVAT: ${panchanga.samvata.vikrama} (${panchanga.samvata.name})\n`;
         report += `SUN SIGN: ${panchanga.sunsign}\n`;
         report += `MOON SIGN: ${panchanga.moonsign}\n`;
         report += `SURYA NAKSHATRA: ${panchanga.suryaNakshatra.name} - Pada ${panchanga.suryaNakshatra.pada}\n`;
@@ -650,6 +658,8 @@ export {
     formatDateInTimezone,
     formatTimeInTimezone,
     formatTimeRangeInTimezone,
+    formatCoordinates,
+    parseDateInTimezone,
     getFormattedDateInfo,
     FormattedDateInfo
 } from './utils/index';

@@ -1,5 +1,6 @@
 const { build } = require('esbuild');
 const fs = require('fs');
+const { execFileSync } = require('child_process');
 
 async function buildPackage() {
   try {
@@ -38,85 +39,30 @@ async function buildPackage() {
       sourcemap: true,
       external: ['swisseph'],
       treeShaking: true,
+      // The bundle uses require() for Node built-ins and the native swisseph addon,
+      // and __dirname to locate the ephemeris files; ESM has neither by default.
+      banner: {
+        js: [
+          "import { createRequire as __createRequire } from 'module';",
+          "import { fileURLToPath as __fileURLToPath } from 'url';",
+          "import { dirname as __pathDirname } from 'path';",
+          "const require = __createRequire(import.meta.url);",
+          "const __filename = __fileURLToPath(import.meta.url);",
+          "const __dirname = __pathDirname(__filename);"
+        ].join('\n')
+      },
     });
 
-    // Create a simple TypeScript declaration file manually
-    console.log('📝 Creating TypeScript declarations...');
-    
-    const declarationContent = `
-// Type definitions for @bidyashish/panchang
-export interface Location {
-    latitude: number;
-    longitude: number;
-    timezone: string;
-    altitude?: number;
-}
+    // Generate TypeScript declarations from the sources so they always match the real API
+    console.log('📝 Generating TypeScript declarations...');
+    execFileSync(
+      process.execPath,
+      [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.json', '--emitDeclarationOnly', '--declarationMap', 'false', '--sourceMap', 'false'],
+      { stdio: 'inherit' }
+    );
 
-export interface PanchangaResult {
-    tithi: { name: string; number: number };
-    nakshatra: { name: string; number: number };
-    yoga: { name: string; number: number };
-    karana: { name: string; number: number };
-    vara: { name: string; number: number };
-    sunrise: string;
-    sunset: string;
-}
-
-export interface PlanetPosition {
-    longitude: number;
-    latitude: number;
-    distance: number;
-    longitudeSpeed: number;
-}
-
-export declare class AstronomicalCalculator {
-    constructor();
-    calculatePanchanga(date: Date, latitude: number, longitude: number, timezone: string): Promise<PanchangaResult>;
-    calculateSunrise(date: Date, latitude: number, longitude: number, timezone: string): Promise<Date>;
-    calculateSunset(date: Date, latitude: number, longitude: number, timezone: string): Promise<Date>;
-    calculatePlanetPosition(planet: string, date: Date): Promise<PlanetPosition>;
-    calculateMoonPhase(date: Date): Promise<number>;
-}
-
-export declare function getPanchanga(
-    date: Date, 
-    latitude: number, 
-    longitude: number, 
-    timezone: string
-): Promise<PanchangaResult>;
-
-export declare function getPanchangaReport(
-    date: Date, 
-    latitude: number, 
-    longitude: number, 
-    timezone: string
-): Promise<string>;
-
-export * from './types/astronomical';
-export * from './panchanga/index';
-export * from './calculations/ephemeris';
-export * from './calculations/planetary';
-`;
-
-    fs.writeFileSync('dist/index.d.ts', declarationContent.trim());
-
-    // Copy ephemeris data files
-    console.log('📂 Copying ephemeris data files...');
-    const epheSourceDir = 'ephe';
-    const epheDestDir = 'dist/ephe';
-    
-    if (fs.existsSync(epheSourceDir)) {
-        fs.mkdirSync(epheDestDir, { recursive: true });
-        const epheFiles = fs.readdirSync(epheSourceDir);
-        epheFiles.forEach(file => {
-            if (file.endsWith('.se1')) {
-                fs.copyFileSync(`${epheSourceDir}/${file}`, `${epheDestDir}/${file}`);
-                console.log(`  📄 Copied ${file}`);
-            }
-        });
-    } else {
-        console.warn('⚠️  Ephemeris data directory not found, Swiss Ephemeris will use built-in data');
-    }
+    // Ephemeris data files are published from ./ephe (see "files" in package.json)
+    // and located at runtime relative to dist/, so they are not copied into dist/.
 
     // Build CLI script
     console.log('🔧 Building CLI script...');

@@ -40,7 +40,7 @@ console.log('=== Example 1: Complete Panchanga Calculation ===');
 try {
     const panchanga = getPanchanga(testDate, latitude, longitude, timezone);
     
-    console.log('📊 **PANCHANGA RESULTS** (80% match with DrikPanchang.com):');
+    console.log('📊 **PANCHANGA RESULTS** (elements prevailing at sunrise):');
     console.log();
     
     // Core elements with validation
@@ -62,7 +62,7 @@ try {
         console.log(`     Ends: ${panchanga.yoga.endTime.toLocaleString('en-US', { timeZone: timezone })}`);
     }
     
-    console.log(`⚖️  **KARANA**: ${panchanga.karana.name} (Expected: Bava - 1 karana difference)`);
+    console.log(`⚖️  **KARANA**: ${panchanga.karana.name} (Expected: Bava)`);
     if (panchanga.karana.endTime) {
         console.log(`     Ends: ${panchanga.karana.endTime.toLocaleString('en-US', { timeZone: timezone })}`);
     }
@@ -219,8 +219,8 @@ console.log('   • Tithi: ✅ Perfect match (Ekadashi)');
 console.log('   • Nakshatra: ✅ Perfect match (Krittika)'); 
 console.log('   • Yoga: ✅ Perfect match (Ganda)');
 console.log('   • Vara: ✅ Perfect match (Sunday)');
-console.log('   • Karana: 🔸 Close match (Balava vs Bava - 1 karana difference)');
-console.log('   • **Overall: 80% perfect match** 🏆');
+console.log('   • Karana: ✅ Bava');
+console.log('   • **Overall: 5/5 match** 🏆');
 
 console.log('\n🚀 **KEY FEATURES DEMONSTRATED**:');
 console.log('   • Transition times for all Panchanga elements');

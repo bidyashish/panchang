@@ -16,15 +16,50 @@ export interface MuhuratPeriods {
     pratahSandhya: { start: Date | null; end: Date | null };
 }
 
+/**
+ * Day-specific inputs the weekday/nakshatra based yogas depend on
+ */
+export interface MuhuratContext {
+    /** Weekday of the local day, 0 = Sunday ... 6 = Saturday */
+    weekday: number;
+    /** Nakshatra (1-27) prevailing at sunrise */
+    nakshatra?: number;
+    /** When that nakshatra ends */
+    nakshatraEndTime?: Date | null;
+    /** Sunrise of the following day (end of the night) */
+    nextSunrise?: Date | null;
+}
+
+// Weekday (0 = Sunday) -> nakshatra numbers (1-27) that form Sarvartha Siddhi Yoga
+const SARVARTHA_SIDDHI: number[][] = [
+    [1, 8, 12, 13, 19, 21, 26], // Sunday: Ashwini, Pushya, U.Phalguni, Hasta, Mula, U.Ashadha, U.Bhadrapada
+    [4, 5, 8, 17, 22],          // Monday: Rohini, Mrigashira, Pushya, Anuradha, Shravana
+    [1, 3, 9, 26],              // Tuesday: Ashwini, Krittika, Ashlesha, U.Bhadrapada
+    [3, 4, 5, 13, 17],          // Wednesday: Krittika, Rohini, Mrigashira, Hasta, Anuradha
+    [1, 7, 8, 17, 27],          // Thursday: Ashwini, Punarvasu, Pushya, Anuradha, Revati
+    [1, 7, 17, 22, 27],         // Friday: Ashwini, Punarvasu, Anuradha, Shravana, Revati
+    [4, 15, 22]                 // Saturday: Rohini, Swati, Shravana
+];
+
+// Weekday (0 = Sunday) -> the single nakshatra that forms Amrit Siddhi Yoga
+// Hasta, Mrigashira, Ashwini, Anuradha, Pushya, Revati, Rohini
+const AMRIT_SIDDHI: number[] = [13, 5, 1, 17, 8, 27, 4];
+
 export class MuhuratCalculator {
     /**
      * Calculate all Muhurat periods for a given day
      * @param sunrise Sunrise time
      * @param sunset Sunset time
-     * @param date Date for calculation
+     * @param date Date for calculation (only used for the weekday when no context is given)
+     * @param context Weekday, sunrise nakshatra and next sunrise for the day
      * @returns All muhurat periods for the day
      */
-    static calculateMuhurats(sunrise: Date | null, sunset: Date | null, date: Date): MuhuratPeriods {
+    static calculateMuhurats(
+        sunrise: Date | null,
+        sunset: Date | null,
+        date: Date,
+        context?: MuhuratContext
+    ): MuhuratPeriods {
         if (!sunrise || !sunset) {
             return {
                 abhijita: { start: null, end: null },
@@ -41,39 +76,44 @@ export class MuhuratCalculator {
         }
 
         const dayLength = sunset.getTime() - sunrise.getTime();
-        const nightLength = 24 * 60 * 60 * 1000 - dayLength;
+        const dayEnd = context?.nextSunrise || new Date(sunrise.getTime() + 24 * 60 * 60 * 1000);
+        const nightLength = dayEnd.getTime() - sunset.getTime();
         
         // Divide day and night into 15 muhurat periods each
         const dayMuhurat = dayLength / 15;
         const nightMuhurat = nightLength / 15;
 
-        // Abhijita Muhurat - 8th muhurat of the day (11:30 AM - 12:18 PM approximately)
+        // Abhijita Muhurat - 8th muhurat of the day, centred on local noon
         const abhijita = {
             start: new Date(sunrise.getTime() + 7 * dayMuhurat),
             end: new Date(sunrise.getTime() + 8 * dayMuhurat)
         };
 
-        // Amrit Kalam - Multiple periods throughout the day
-        const amritKalam = [
-            {
-                start: new Date(sunrise.getTime() + 6 * dayMuhurat),
-                end: new Date(sunrise.getTime() + 7 * dayMuhurat)
+        // Amrit Kalam depends on nakshatra-specific offsets that this library does not
+        // model yet; an empty list is returned rather than an invented time.
+        const amritKalam: Array<{ start: Date | null; end: Date | null }> = [];
+
+        // Sarvartha Siddhi / Amrit Siddhi Yoga - weekday + nakshatra combinations.
+        // They last from sunrise until the nakshatra ends or the day ends, whichever is first.
+        const weekday = context ? context.weekday : date.getDay();
+        const nakshatra = context?.nakshatra;
+        const yogaEnd = context?.nakshatraEndTime && context.nakshatraEndTime.getTime() < dayEnd.getTime()
+            ? context.nakshatraEndTime
+            : dayEnd;
+
+        let sarvarthaSiddhiYoga = 'Unknown';
+        let amritSiddhiYoga: { start: Date | null; end: Date | null } = { start: null, end: null };
+        if (nakshatra) {
+            sarvarthaSiddhiYoga = SARVARTHA_SIDDHI[weekday].includes(nakshatra) ? 'Present' : 'None';
+            if (AMRIT_SIDDHI[weekday] === nakshatra) {
+                amritSiddhiYoga = { start: sunrise, end: yogaEnd };
             }
-        ];
+        }
 
-        // Sarvartha Siddhi Yoga - varies by weekday and other factors
-        const sarvarthaSiddhiYoga = this.calculateSarvarthaSiddhiYoga(date);
-
-        // Amrit Siddhi Yoga - 3rd muhurat of the day
-        const amritSiddhiYoga = {
-            start: new Date(sunrise.getTime() + 2 * dayMuhurat),
-            end: new Date(sunrise.getTime() + 3 * dayMuhurat)
-        };
-
-        // Vijaya Muhurat - 12th muhurat of the day
+        // Vijaya Muhurat - 11th muhurat of the day
         const vijaya = {
-            start: new Date(sunrise.getTime() + 11 * dayMuhurat),
-            end: new Date(sunrise.getTime() + 12 * dayMuhurat)
+            start: new Date(sunrise.getTime() + 10 * dayMuhurat),
+            end: new Date(sunrise.getTime() + 11 * dayMuhurat)
         };
 
         // Godhuli - 48 minutes around sunset
@@ -94,7 +134,7 @@ export class MuhuratCalculator {
             end: new Date(sunset.getTime() + 8 * nightMuhurat)
         };
 
-        // Brahma Muhurat - Pre-dawn period (14th-15th night muhurat)
+        // Brahma Muhurat - Pre-dawn period (14th night muhurat)
         const brahma = {
             start: new Date(sunrise.getTime() - 2 * nightMuhurat),
             end: new Date(sunrise.getTime() - nightMuhurat)
@@ -118,29 +158,6 @@ export class MuhuratCalculator {
             brahma,
             pratahSandhya
         };
-    }
-
-    /**
-     * Calculate Sarvartha Siddhi Yoga based on weekday, tithi, and nakshatra
-     * @param date Date for calculation
-     * @returns Description of the Sarvartha Siddhi Yoga
-     */
-    private static calculateSarvarthaSiddhiYoga(date: Date): string {
-        const weekday = date.getDay();
-        
-        // Simplified calculation - in reality this depends on complex combinations
-        // of weekday, tithi, and nakshatra
-        const yogaTypes = [
-            'Ahoratri', // Sunday
-            'Madhyahna', // Monday  
-            'Sayahna', // Tuesday
-            'Pratah', // Wednesday
-            'Ahoratri', // Thursday
-            'Madhyahna', // Friday
-            'Sayahna' // Saturday
-        ];
-
-        return yogaTypes[weekday];
     }
 
     /**

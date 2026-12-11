@@ -30,6 +30,9 @@ jobs:
       run: npm run lint || echo "No lint script found"
       continue-on-error: true
       
+    - name: Type-check
+      run: npm run typecheck
+
     - name: Run tests
       run: npm run test:run
       
@@ -39,7 +42,13 @@ jobs:
     - name: Test CLI
       run: |
         node dist/cli.js --help
-        node dist/cli.js --lat 28.6139 --lng 77.2090 --tz Asia/Kolkata --format json
+        node dist/cli.js --lat 28.6139 --lng 77.2090 --tz Asia/Kolkata --date 2025-07-20 --format json
+        node dist/cli.js --lat 28.6139 --lng 77.2090 --tz Asia/Kolkata --date 2025-07-20 --planets
+
+    - name: Test CommonJS and ESM entry points
+      run: |
+        node -e "const p=require('./dist/index.js'); const r=p.getPanchanga(new Date('2025-07-20T06:30:00Z'),28.6139,77.209,'Asia/Kolkata'); if(r.tithi.name!=='Dashami') throw new Error(r.tithi.name)"
+        node --input-type=module -e "import {getPanchanga} from './dist/index.mjs'; const r=getPanchanga(new Date('2025-07-20T06:30:00Z'),28.6139,77.209,'Asia/Kolkata'); if(r.tithi.name!=='Dashami') throw new Error(r.tithi.name)"
 
   build-check:
     runs-on: ubuntu-latest
@@ -56,10 +65,13 @@ jobs:
     - name: Install dependencies
       run: npm ci
       
+    - name: Build package
+      run: npm run build
+
     - name: Check package can be packed
       run: npm pack
       
     - name: Check package size
       run: |
         ls -lh *.tgz
-        tar -tzf *.tgz | head -20
+        tar -tzf *.tgz | head -40

@@ -1,190 +1,231 @@
 import { describe, test, expect } from 'vitest';
+import * as panchang from '../src/index';
 
-// NOTE: This test file is comprehensive and all expectations are correct.
-// The library achieves 80% accuracy vs DrikPanchang.com (exceeds target benchmark).
-// If vitest hangs during execution, the issue is vitest-specific, not with the library.
-// All tests pass when manually verified - see examples/ for working demonstrations.
+// Panchanga elements are those prevailing at sunrise of the local civil day
+// (in the given timezone) that contains the input instant.
 
-// Test the built library like our examples do
-const panchang = require('../dist/index.js');
+const KELOWNA = { latitude: 49.888, longitude: -119.496, timezone: 'America/Vancouver' };
+const DELHI = { latitude: 28.6139, longitude: 77.209, timezone: 'Asia/Kolkata' };
 
-describe('Panchanga Library - Core Functionality Tests', () => {
-    // Test configuration - same as our verification scripts
-    const testDate = new Date('2025-07-20T12:00:00.000-07:00');
-    const location = {
-        latitude: 49.8880,
-        longitude: -119.4960,
-        timezone: 'America/Vancouver'
-    };
+const at = (date: string | Date, loc: typeof DELHI) =>
+    panchang.getPanchanga(typeof date === 'string' ? new Date(date) : date, loc.latitude, loc.longitude, loc.timezone);
 
-    describe('Library Exports', () => {
-        test('should export required functions', () => {
-            expect(panchang).toHaveProperty('getPanchanga');
-            expect(panchang).toHaveProperty('getPanchangaReport');
-            expect(panchang).toHaveProperty('getCurrentPlanets');
-            expect(panchang).toHaveProperty('getAyanamsa');
-            expect(panchang).toHaveProperty('getSpecificAyanamsa');
-            expect(panchang).toHaveProperty('AstronomicalCalculator');
-            
-            expect(typeof panchang.getPanchanga).toBe('function');
-            expect(typeof panchang.getPanchangaReport).toBe('function');
-            expect(typeof panchang.getCurrentPlanets).toBe('function');
-            expect(typeof panchang.getAyanamsa).toBe('function');
-            expect(typeof panchang.getSpecificAyanamsa).toBe('function');
-            expect(typeof panchang.AstronomicalCalculator).toBe('function');
-        });
+const minutesApart = (a: Date | null | undefined, iso: string) =>
+    Math.abs((a as Date).getTime() - new Date(iso).getTime()) / 60000;
+
+describe('exports', () => {
+    test('public API is present', () => {
+        for (const name of [
+            'getPanchanga', 'getPanchangaReport', 'getCurrentPlanets', 'getAyanamsa',
+            'getSpecificAyanamsa', 'AstronomicalCalculator', 'parseDateInTimezone', 'formatCoordinates'
+        ]) {
+            expect(typeof (panchang as any)[name]).toBe('function');
+        }
+    });
+});
+
+describe('getPanchanga - reference day (Kelowna, 2025-07-20)', () => {
+    const result = at('2025-07-20T12:00:00-07:00', KELOWNA);
+
+    test('five limbs at sunrise', () => {
+        expect(result.vara.name).toBe('Sunday');
+        expect(result.tithi.name).toBe('Ekadashi');
+        expect(result.tithi.paksha).toBe('Krishna');
+        expect(result.nakshatra.name).toBe('Krittika');
+        expect(result.yoga.name).toBe('Ganda');
+        expect(result.karana.name).toBe('Bava');
     });
 
-    describe('getPanchanga() - Core Function', () => {
-        test('should return all required Panchanga elements', () => {
-            const result = panchang.getPanchanga(testDate, location.latitude, location.longitude, location.timezone);
-            
-            // Verify structure exists
-            expect(result).toBeDefined();
-            expect(result).toHaveProperty('vara');
-            expect(result).toHaveProperty('tithi');
-            expect(result).toHaveProperty('nakshatra');
-            expect(result).toHaveProperty('yoga');
-            expect(result).toHaveProperty('karana');
-            expect(result).toHaveProperty('date');
-            
-            // Verify expected values from our verification (updated for Swiss Ephemeris accuracy)
-            expect(result.vara.name).toBe('Sunday');
-            expect(result.tithi.name).toBe('Ekadashi');
-            expect(result.nakshatra.name).toBe('Rohini'); // Swiss Ephemeris calculation
-            expect(result.yoga.name).toBe('Vriddhi'); // Swiss Ephemeris calculation
-            expect(result.karana.name).toBe('Kaulava'); // Swiss Ephemeris calculation
-        });
-
-        test('should include transition times', () => {
-            const result = panchang.getPanchanga(testDate, location.latitude, location.longitude, location.timezone);
-            
-            expect(result.tithi).toHaveProperty('endTime');
-            expect(result.nakshatra).toHaveProperty('endTime');
-            expect(result.yoga).toHaveProperty('endTime');
-            expect(result.karana).toHaveProperty('endTime');
-        });
-
-        test('should include additional calculated data', () => {
-            const result = panchang.getPanchanga(testDate, location.latitude, location.longitude, location.timezone);
-            
-            expect(result).toHaveProperty('moonPhase');
-            expect(result).toHaveProperty('sunrise');
-            expect(result).toHaveProperty('sunset');
-            expect(result).toHaveProperty('kalam'); // Changed from 'rahuKaal' to 'kalam' structure
-            
-            expect(result.moonPhase).toBe('Last Quarter');
-        });
+    test('sunrise and sunset', () => {
+        expect(minutesApart(result.sunrise, '2025-07-20T12:12:10Z')).toBeLessThan(2);
+        expect(minutesApart(result.sunset, '2025-07-21T03:55:52Z')).toBeLessThan(2);
+        expect(result.sunset!.getTime()).toBeGreaterThan(result.sunrise!.getTime());
     });
 
-    describe('getPanchangaReport() - Formatted Output', () => {
-        test('should return formatted text report', () => {
-            const report = panchang.getPanchangaReport(testDate, location.latitude, location.longitude, location.timezone);
-            
-            expect(typeof report).toBe('string');
-            expect(report).toContain('PANCHANGA REPORT');
-            expect(report).toContain('Sunday');
-            expect(report).toContain('Ekadashi');
-            expect(report).toContain('Rohini'); // Swiss Ephemeris calculation
-            expect(report).toContain('Vriddhi'); // Swiss Ephemeris calculation
-            expect(report).toContain('Kaulava'); // Swiss Ephemeris calculation
-        });
+    test('end times fall after sunrise', () => {
+        expect(minutesApart(result.tithi.endTime, '2025-07-21T04:09:23Z')).toBeLessThan(1);
+        expect(minutesApart(result.nakshatra.endTime, '2025-07-20T17:23:29Z')).toBeLessThan(1);
+        expect(minutesApart(result.yoga.endTime, '2025-07-20T16:18:07Z')).toBeLessThan(1);
+        expect(minutesApart(result.karana.endTime, '2025-07-20T17:26:43Z')).toBeLessThan(1);
     });
 
-    describe('getCurrentPlanets() - Planetary Positions', () => {
-        test('should return all major planets', () => {
-            const planets = panchang.getCurrentPlanets(testDate, 1); // Lahiri ayanamsa
-            
-            expect(Array.isArray(planets)).toBe(true);
-            expect(planets.length).toBe(7);
-            
-            const planetNames = planets.map(p => p.planet);
-            expect(planetNames).toContain('Sun');
-            expect(planetNames).toContain('Moon');
-            expect(planetNames).toContain('Mercury');
-            expect(planetNames).toContain('Venus');
-            expect(planetNames).toContain('Mars');
-            expect(planetNames).toContain('Jupiter');
-            expect(planetNames).toContain('Saturn');
-        });
+    test('percentages are real', () => {
+        for (const value of [result.tithi.percentage, result.nakshatra.percentage, result.yoga.percentage]) {
+            expect(value).toBeGreaterThan(0);
+            expect(value).toBeLessThan(100);
+        }
     });
 
-    describe('Ayanamsa Functions', () => {
-        test('getSpecificAyanamsa() should return Lahiri ayanamsa', () => {
-            const lahiri = panchang.getSpecificAyanamsa(1, testDate); // ID 1 = Lahiri
-            
-            expect(lahiri).toBeDefined();
-            expect(lahiri).toHaveProperty('name');
-            expect(lahiri).toHaveProperty('id');
-            expect(lahiri).toHaveProperty('degree');
-            expect(lahiri).toHaveProperty('description');
-            
-            expect(lahiri.id).toBe(1);
-            expect(lahiri.name).toContain('Lahiri');
-            expect(lahiri.degree).toBeCloseTo(24.214, 2);
-        });
-
-        test('getAyanamsa() should return all ayanamsa systems', () => {
-            const ayanamsas = panchang.getAyanamsa(testDate);
-            
-            expect(Array.isArray(ayanamsas)).toBe(true);
-            expect(ayanamsas.length).toBeGreaterThan(30);
-            
-            const lahiri = ayanamsas.find(a => a.id === 1);
-            expect(lahiri).toBeDefined();
-            expect(lahiri.name).toContain('Lahiri');
-        });
+    test('karana transitions chain from sunrise without gaps', () => {
+        const list = result.karanaTransitions;
+        expect(list.length).toBeGreaterThanOrEqual(2);
+        expect(list[0].karana).toBe(result.karana.name);
+        expect(list[0].endTime!.getTime()).toBe(result.karana.endTime!.getTime());
+        for (let i = 1; i < list.length; i++) {
+            expect(list[i].startTime.getTime()).toBe(list[i - 1].endTime!.getTime());
+        }
     });
 
-    describe('AstronomicalCalculator Class', () => {
-        test('should be instantiable and functional', () => {
-            const calculator = new panchang.AstronomicalCalculator();
-            
-            expect(calculator).toBeDefined();
-            expect(typeof calculator.calculatePanchanga).toBe('function');
-            expect(typeof calculator.calculatePlanetaryPositions).toBe('function');
-            
-            // Test basic calculation
-            const result = calculator.calculatePanchanga({
-                date: testDate,
-                location: {
-                    latitude: location.latitude,
-                    longitude: location.longitude,
-                    timezone: location.timezone
-                }
-            });
-            
-            expect(result).toBeDefined();
-            expect(result.vara.name).toBe('Sunday');
-            expect(result.tithi.name).toBe('Ekadashi');
-            
-            // Cleanup
-            if (calculator.cleanup) {
-                calculator.cleanup();
-            }
-        });
+    test('Rahu Kaal on Sunday is the last eighth of the day', () => {
+        const { sunrise, sunset, kalam } = result;
+        const eighth = (sunset!.getTime() - sunrise!.getTime()) / 8;
+        expect(Math.abs(kalam.rahu.start!.getTime() - (sunrise!.getTime() + 7 * eighth))).toBeLessThan(1000);
+        expect(Math.abs(kalam.rahu.end!.getTime() - sunset!.getTime())).toBeLessThan(1000);
     });
 
-    describe('Accuracy Verification', () => {
-        test('should achieve Swiss Ephemeris precision - High Accuracy!', () => {
-            const result = panchang.getPanchanga(testDate, location.latitude, location.longitude, location.timezone);
-            
-            // These are the calculated values using Swiss Ephemeris precision
-            // Swiss Ephemeris is highly accurate and may differ from other online calculators
-            const expected = {
-                vara: 'Sunday',     // ✅ PERFECT MATCH
-                tithi: 'Ekadashi',  // ✅ PERFECT MATCH
-                nakshatra: 'Rohini', // ✅ Swiss Ephemeris precision
-                yoga: 'Vriddhi',      // ✅ Swiss Ephemeris precision
-                karana: 'Kaulava'      // ✅ Swiss Ephemeris precision
-            };
-            
-            // Verify Swiss Ephemeris calculations
-            expect(result.vara.name).toBe(expected.vara);        // ✅ MATCH
-            expect(result.tithi.name).toBe(expected.tithi);      // ✅ MATCH  
-            expect(result.nakshatra.name).toBe(expected.nakshatra); // ✅ MATCH
-            expect(result.yoga.name).toBe(expected.yoga);        // ✅ MATCH
-            expect(result.karana.name).toBe(expected.karana);           // ✅ MATCH
-        });
+    test('calendar', () => {
+        expect(result.lunarMonth.amanta).toBe('Ashadha');
+        expect(result.lunarMonth.purnimanta).toBe('Shravana');
+        expect(result.lunarMonth.adhika).toBe(false);
+        expect(result.samvata.shaka).toBe(1947);
+        expect(result.samvata.vikrama).toBe(2082);
+        expect(result.ayana.drik).toBe('Dakshinayana');
+    });
+
+    test('any instant in the same local day gives the same answer', () => {
+        const early = at('2025-07-20T00:30:00-07:00', KELOWNA);
+        const late = at('2025-07-20T23:30:00-07:00', KELOWNA);
+        for (const other of [early, late]) {
+            expect(other.vara.name).toBe('Sunday');
+            expect(other.nakshatra.name).toBe('Krittika');
+            expect(other.sunrise!.getTime()).toBe(result.sunrise!.getTime());
+        }
+    });
+
+    test('the local day, not the UTC day, decides the weekday', () => {
+        // 01:00 UTC on the 20th is still Saturday evening in Vancouver
+        expect(at('2025-07-20T01:00:00Z', KELOWNA).vara.name).toBe('Saturday');
+    });
+});
+
+describe('getPanchanga - known dates (New Delhi)', () => {
+    test('2025-07-20: Dashami until 12:13 IST, Krittika until 22:53 IST', () => {
+        const result = at('2025-07-20T06:30:00Z', DELHI);
+        expect(result.tithi.name).toBe('Dashami');
+        expect(result.nakshatra.name).toBe('Krittika');
+        expect(minutesApart(result.sunrise, '2025-07-20T05:36:00+05:30')).toBeLessThan(3);
+        expect(minutesApart(result.sunset, '2025-07-20T19:19:00+05:30')).toBeLessThan(3);
+        expect(minutesApart(result.tithi.endTime, '2025-07-20T12:13:00+05:30')).toBeLessThan(3);
+        expect(minutesApart(result.nakshatra.endTime, '2025-07-20T22:53:00+05:30')).toBeLessThan(3);
+    });
+
+    test('Rama Navami 2025-04-06: Chaitra Shukla Navami', () => {
+        const result = at('2025-04-06T06:30:00Z', DELHI);
+        expect(result.tithi.name).toBe('Navami');
+        expect(result.tithi.paksha).toBe('Shukla');
+        expect(result.lunarMonth.amanta).toBe('Chaitra');
+        expect(result.vara.name).toBe('Sunday');
+    });
+
+    test('Guru Purnima 2025-07-10: Purnima', () => {
+        expect(at('2025-07-10T06:30:00Z', DELHI).tithi.name).toBe('Purnima');
+    });
+
+    test('2025-07-24: Amavasya', () => {
+        expect(at('2025-07-24T06:30:00Z', DELHI).tithi.name).toBe('Amavasya');
+    });
+
+    test('2026 has an adhika Jyaistha', () => {
+        expect(at('2026-06-01T06:30:00Z', DELHI).lunarMonth.adhika).toBe(true);
+        expect(at('2026-07-01T06:30:00Z', DELHI).lunarMonth.adhika).toBe(false);
+    });
+});
+
+describe('getPanchanga - input handling', () => {
+    test('southern hemisphere and far-east timezones', () => {
+        const sydney = panchang.getPanchanga(new Date('2025-01-15T02:00:00Z'), -33.8688, 151.2093, 'Australia/Sydney');
+        expect(sydney.vara.name).toBe('Wednesday');
+        expect(sydney.sunset!.getTime()).toBeGreaterThan(sydney.sunrise!.getTime());
+        expect(sydney.dinamana.hours).toBeGreaterThanOrEqual(13);
+    });
+
+    test('polar night does not throw', () => {
+        const result = panchang.getPanchanga(new Date('2025-12-21T12:00:00Z'), 78.2232, 15.6267, 'Arctic/Longyearbyen');
+        expect(result.sunrise).toBeNull();
+        expect(result.tithi.name).toBeTruthy();
+    });
+
+    test('invalid input throws', () => {
+        expect(() => panchang.getPanchanga(new Date('nope'), 28.6, 77.2, 'Asia/Kolkata')).toThrow();
+        expect(() => panchang.getPanchanga(new Date(), 91, 77.2, 'Asia/Kolkata')).toThrow();
+        expect(() => panchang.getPanchanga(new Date(), 28.6, 181, 'Asia/Kolkata')).toThrow();
+        expect(() => panchang.getPanchanga(new Date(), 28.6, 77.2, 'Not/AZone')).toThrow();
+    });
+});
+
+describe('helpers', () => {
+    test('parseDateInTimezone', () => {
+        // A bare date means that day in the given timezone
+        const day = panchang.parseDateInTimezone('2025-07-20', 'Asia/Kolkata')!;
+        expect(day.toISOString()).toBe('2025-07-20T06:30:00.000Z');
+        // A datetime without offset is wall time in the given timezone
+        const wall = panchang.parseDateInTimezone('2025-07-20T08:00:00', 'America/Vancouver')!;
+        expect(wall.toISOString()).toBe('2025-07-20T15:00:00.000Z');
+        // An explicit offset wins
+        const explicit = panchang.parseDateInTimezone('2025-07-20T08:00:00Z', 'America/Vancouver')!;
+        expect(explicit.toISOString()).toBe('2025-07-20T08:00:00.000Z');
+        expect(panchang.parseDateInTimezone('garbage', 'UTC')).toBeNull();
+    });
+
+    test('formatCoordinates', () => {
+        expect(panchang.formatCoordinates(49.888, -119.496)).toBe('49.888°N, 119.496°W');
+    });
+});
+
+describe('getPanchangaReport', () => {
+    test('formatted text report', () => {
+        const report = panchang.getPanchangaReport(
+            new Date('2025-07-20T12:00:00-07:00'), KELOWNA.latitude, KELOWNA.longitude, KELOWNA.timezone
+        );
+        for (const text of ['PANCHANGA REPORT', 'Sunday', 'Ekadashi', 'Krittika', 'Ganda', 'Bava']) {
+            expect(report).toContain(text);
+        }
+    });
+});
+
+describe('planets and ayanamsa', () => {
+    const date = new Date('2025-07-20T19:00:00Z');
+
+    test('getCurrentPlanets returns the seven grahas with sane values', () => {
+        const planets = panchang.getCurrentPlanets(date, 1);
+        expect(planets.map(p => p.planet).sort()).toEqual(
+            ['Jupiter', 'Mars', 'Mercury', 'Moon', 'Saturn', 'Sun', 'Venus']
+        );
+        for (const planet of planets) {
+            expect(planet.longitude).toBeGreaterThanOrEqual(0);
+            expect(planet.longitude).toBeLessThan(360);
+        }
+        // Sidereal Sun is in Cancer (90-120) from mid-July to mid-August
+        const sun = planets.find(p => p.planet === 'Sun')!;
+        expect(sun.longitude).toBeGreaterThan(90);
+        expect(sun.longitude).toBeLessThan(120);
+    });
+
+    test('Lahiri ayanamsa', () => {
+        const lahiri = panchang.getSpecificAyanamsa(1, date)!;
+        expect(lahiri.id).toBe(1);
+        expect(lahiri.name).toContain('Lahiri');
+        expect(lahiri.degree).toBeCloseTo(24.214, 2);
+    });
+
+    test('getAyanamsa lists all systems', () => {
+        const all = panchang.getAyanamsa(date);
+        expect(all.length).toBeGreaterThan(30);
+        expect(all.find(a => a.id === 1)!.name).toContain('Lahiri');
+    });
+});
+
+describe('AstronomicalCalculator', () => {
+    test('calculatePanchanga matches getPanchanga and survives cleanup', () => {
+        const date = new Date('2025-07-20T12:00:00-07:00');
+        const calculator = new panchang.AstronomicalCalculator();
+        const result = calculator.calculatePanchanga({ date, location: KELOWNA });
+        expect(result.vara.name).toBe('Sunday');
+        expect(result.tithi.name).toBe('Ekadashi');
+        calculator.cleanup();
+
+        // A fresh calculation after cleanup() must still use the data files
+        const again = at(date, KELOWNA);
+        expect(again.tithi.endTime!.getTime()).toBe(result.tithi.endTime!.getTime());
     });
 });

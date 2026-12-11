@@ -19,8 +19,8 @@ This is `@bidyashish/panchang`, a comprehensive TypeScript/JavaScript library fo
 - `npm run test:run` - Run tests once without watch mode
 
 ### Development
-- `npm run dev` - Run development server with ts-node
-- `npm start` - Start the built application
+- `npm run typecheck` - Type-check the sources
+- `npm start` - Run the built CLI (`dist/cli.js`)
 - `npm run example` - Run the usage example
 - `npm run verify` - Quick accuracy verification against DrikPanchang.com
 
@@ -98,7 +98,7 @@ The project uses a custom esbuild configuration (`build.js`) that:
 - **Runtime**:
   - `swisseph` - Swiss Ephemeris for astronomical calculations
   - `date-fns` and `date-fns-tz` - Date manipulation and timezone handling
-- **Dev**: TypeScript, Vitest for testing, esbuild for bundling, ts-node for development
+- **Dev**: TypeScript, Vitest for testing, esbuild for bundling
 
 ### Testing
 
@@ -185,15 +185,14 @@ The project emphasizes accuracy verification against DrikPanchang.com:
 - Run `npm run example` for comprehensive verification
 - Run `npm run verify` for time-span verification (2015-2035)
 
-### Key Fixes Applied (October 2025)
+### Calculation conventions
 
-1. **Sunrise-Based Calculations**: Fixed Panchanga to use planetary positions at sunrise instead of input time, following traditional Vedic principles
-2. **Sunrise/Sunset Algorithm**: Replaced unreliable Swiss Ephemeris `swe_rise_trans` with NOAA Solar Calculator algorithm for accurate sun times
-3. **UTC Date Handling**: Fixed date component extraction to use UTC methods consistently
-4. **Invalid Date Handling**: Added robust validation in formatters to handle NaN dates gracefully
-5. **Karana Calculation Fix**: Corrected cyclic karana counting formula from `karanaIndex % 7` to `(karanaIndex - 1) % 7` to account for Kimstughna (fixed karana #1) offset
-
-**These fixes improved accuracy from 40% to 100% against DrikPanchang.com reference data.**
+1. **Local day**: the day is the civil day in `location.timezone` containing the input instant; never use UTC or machine-local date parts (see `getLocalDateParts` / `startOfLocalDay` in `src/utils`).
+2. **Sunrise-based**: the five limbs are computed at that day's sunrise. Sunrise/sunset/moonrise/moonset come from Swiss Ephemeris `swe_rise_trans` — note the Node binding takes longitude, latitude and height as three separate arguments.
+3. **Transitions**: `src/panchanga/transitions.ts` solves for exact boundary instants with Newton iteration on Moon-Sun, Moon, and Moon+Sun.
+4. **Karana**: index 0 is Kimstughna, 1-56 cycle the seven movable karanas with `(index - 1) % 7`, 57-59 are Shakuni, Chatushpada, Naga.
+5. **No silent fallbacks**: ephemeris failures and invalid input throw instead of returning approximations.
+6. Tests import from `src/` directly; the reference case is 2025-07-20 Kelowna (Sunday, Ekadashi, Krittika, Ganda, Bava).
 
 ## Timezone-Aware Formatting
 

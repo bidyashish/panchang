@@ -1,8 +1,16 @@
-import * as swisseph from 'swisseph';
+import swisseph = require('swisseph');
 import { Position, Location } from '../types/astronomical';
-import { normalizeAngle } from '../utils/index';
+import { normalizeAngle, startOfLocalDay } from '../utils/index';
 import { PlanetaryPosition, Planetary } from './planetary';
 import * as path from 'path';
+import * as fs from 'fs';
+
+const MS_PER_DAY = 86400000;
+const JD_UNIX_EPOCH = 2440587.5;
+
+// swe_close() resets the library-wide ephemeris path, so every instance re-applies
+// its path lazily before the next calculation.
+let activeEphemerisPath: string | null = null;
 
 export interface AyanamsaInfo {
     name: string;
@@ -30,98 +38,118 @@ export class Ephemeris {
         'Uranus': 7,   // SE_URANUS
         'Neptune': 8,  // SE_NEPTUNE
         'Pluto': 9,    // SE_PLUTO
-        'Rahu': 11,    // SE_MEAN_NODE (North Node)
-        'Ketu': -1     // Special handling for South Node (180° from Rahu)
+        'Rahu': 11,    // SE_TRUE_NODE (North Node)
+        'Ketu': -1     // South Node: 180° from Rahu, handled in calc()
     };
 
     private ephemerisPath: string = '';
 
     constructor(ephemerisPath?: string) {
-        // Use the local ephe directory that contains Swiss Ephemeris files
-        if (!ephemerisPath) {
-            // Try multiple possible paths for the ephemeris files
+        if (ephemerisPath) {
+            this.ephemerisPath = ephemerisPath;
+        } else {
+            // Data files ship in <package>/ephe. __dirname is <package>/dist in the
+            // published bundle and <package>/src/calculations when run from source.
+            const here = typeof __dirname !== 'undefined' ? __dirname : process.cwd();
             const possiblePaths = [
-                path.join(__dirname, '../../ephe'),  // Local ephe directory
-                path.join(__dirname, '../node_modules/swisseph/ephe'),  // node_modules
-                path.join(process.cwd(), 'ephe'),  // Current working directory
-                path.join(process.cwd(), 'node_modules/swisseph/ephe')  // CWD node_modules
+                path.join(here, '../ephe'),
+                path.join(here, '../../ephe'),
+                path.join(here, 'ephe'),
+                path.join(process.cwd(), 'ephe'),
+                path.join(process.cwd(), 'node_modules/@bidyashish/panchang/ephe')
             ];
-            
-            // Use the first existing path
             this.ephemerisPath = possiblePaths.find(p => {
                 try {
-                    const fs = require('fs');
-                    return fs.existsSync(p);
+                    return fs.existsSync(path.join(p, 'sepl_18.se1'));
                 } catch {
                     return false;
                 }
             }) || possiblePaths[0];
-        } else {
-            this.ephemerisPath = ephemerisPath;
         }
 
-        this.initializeSwissEph();
+        this.ensureInitialized();
     }
 
-    private initializeSwissEph(): void {
+    /**
+     * Point Swiss Ephemeris at the data files. Without them it silently falls back
+     * to the less precise built-in Moshier ephemeris.
+     */
+    private ensureInitialized(): void {
+        if (activeEphemerisPath === this.ephemerisPath) return;
         try {
             swisseph.swe_set_ephe_path(this.ephemerisPath);
+            activeEphemerisPath = this.ephemerisPath;
         } catch (error) {
             console.warn('Could not set ephemeris path, using default built-in data');
         }
     }
 
-    calculatePosition(date: Date, body: string): Position {
-        const jd = this.dateToJulian(date);
-        const planetId = this.getPlanetId(body);
-        
-        try {
-            let result: any;
-            
-            if (body === 'Ketu') {
-                // Ketu is 180° opposite to Rahu
-                result = swisseph.swe_calc_ut(jd, swisseph.SE_MEAN_NODE, swisseph.SEFLG_SWIEPH);
-                if (result && 'longitude' in result) {
-                    const ketuLongitude = normalizeAngle(result.longitude + 180);
-                    return {
-                        longitude: ketuLongitude,
-                        latitude: -result.latitude // Opposite latitude
-                    };
-                }
-            } else {
-                result = swisseph.swe_calc_ut(jd, planetId, swisseph.SEFLG_SWIEPH);
-            }
-            
-            if (result && 'longitude' in result) {
-                return {
-                    longitude: normalizeAngle(result.longitude),
-                    latitude: result.latitude
-                };
-            }
-            
-            // Fallback if Swiss Ephemeris fails
-            return this.getFallbackPosition(body, date);
-        } catch (error) {
-            console.warn(`Swiss Ephemeris calculation failed for ${body}, using fallback`);
-            return this.getFallbackPosition(body, date);
+    /**
+     * Raw Swiss Ephemeris call. Rahu is the true lunar node; Ketu is the point opposite.
+     */
+    private calc(date: Date, body: string, flags: number): CelestialPosition {
+        this.ensureInitialized();
+        if (body !== 'Ketu' && this.planetMap[body] === undefined) {
+            throw new Error(`Unknown celestial body: ${body}`);
         }
+        const jd = this.dateToJulian(date);
+        const planetId = body === 'Ketu' ? this.planetMap['Rahu'] : this.planetMap[body];
+        const result: any = swisseph.swe_calc_ut(jd, planetId, flags | swisseph.SEFLG_SWIEPH | swisseph.SEFLG_SPEED);
+
+        if (!result || typeof result.longitude !== 'number' || isNaN(result.longitude)) {
+            throw new Error(`Swiss Ephemeris could not calculate ${body}: ${result?.error || 'unknown error'}`);
+        }
+
+        const isKetu = body === 'Ketu';
+        return {
+            longitude: normalizeAngle(result.longitude + (isKetu ? 180 : 0)),
+            latitude: isKetu ? -result.latitude : result.latitude,
+            distance: result.distance,
+            longitudeSpeed: result.longitudeSpeed,
+            latitudeSpeed: isKetu ? -result.latitudeSpeed : result.latitudeSpeed,
+            distanceSpeed: result.distanceSpeed
+        };
     }
 
+    /**
+     * Tropical (Sayana) ecliptic position of a body
+     */
+    calculatePosition(date: Date, body: string): Position {
+        const position = this.calc(date, body, 0);
+        return { longitude: position.longitude, latitude: position.latitude };
+    }
+
+    /**
+     * Sidereal (Nirayana) position of a body. Uses Lahiri ayanamsa unless an
+     * explicit ayanamsa value in degrees is supplied.
+     */
     calculateSiderealPosition(date: Date, body: string, ayanamsa?: number): Position {
-        const currentAyanamsa = ayanamsa || this.calculateLahiriAyanamsa(date);
-        const tropicalPosition = this.calculatePosition(date, body);
-        
-        return {
-            longitude: normalizeAngle(tropicalPosition.longitude - currentAyanamsa),
-            latitude: tropicalPosition.latitude
-        };
+        if (ayanamsa !== undefined && ayanamsa !== null) {
+            const tropicalPosition = this.calculatePosition(date, body);
+            return {
+                longitude: normalizeAngle(tropicalPosition.longitude - ayanamsa),
+                latitude: tropicalPosition.latitude
+            };
+        }
+        const position = this.calculateSiderealPositionWithSpeed(date, body);
+        return { longitude: position.longitude, latitude: position.latitude };
+    }
+
+    /**
+     * Lahiri sidereal position including daily motion (degrees per day)
+     */
+    calculateSiderealPositionWithSpeed(date: Date, body: string): CelestialPosition {
+        this.ensureInitialized();
+        swisseph.swe_set_sid_mode(swisseph.SE_SIDM_LAHIRI, 0, 0);
+        return this.calc(date, body, swisseph.SEFLG_SIDEREAL);
     }
 
     calculateLahiriAyanamsa(date: Date): number {
         try {
+            this.ensureInitialized();
             const jd = this.dateToJulian(date);
             // Set Lahiri ayanamsa (SE_SIDM_LAHIRI = 1)
-            swisseph.swe_set_sid_mode(swisseph.SE_SIDM_LAHIRI, jd, 0);
+            swisseph.swe_set_sid_mode(swisseph.SE_SIDM_LAHIRI, 0, 0);
             const ayanamsa = swisseph.swe_get_ayanamsa_ut(jd);
             return ayanamsa || this.getFallbackLahiriAyanamsa(date);
         } catch (error) {
@@ -142,6 +170,7 @@ export class Ephemeris {
      * @returns Array of ayanamsa information including name, ID, degree, and description
      */
     getAyanamsa(date: Date): AyanamsaInfo[] {
+        this.ensureInitialized();
         const jd = this.dateToJulian(date);
         
         // Swiss Ephemeris Ayanamsa Systems (SE_SIDM constants)
@@ -193,7 +222,7 @@ export class Ephemeris {
         ayanamsaSystems.forEach(system => {
             try {
                 // Set the ayanamsa mode
-                swisseph.swe_set_sid_mode(system.id, jd, 0);
+                swisseph.swe_set_sid_mode(system.id, 0, 0);
                 
                 // Get ayanamsa value for the given date
                 const ayanamsaValue = swisseph.swe_get_ayanamsa_ut(jd);
@@ -271,272 +300,107 @@ export class Ephemeris {
         }
     }
 
-    calculateSunrise(date: Date, location: Location): Date | null {
+    /**
+     * Next rising or setting of a body after a given instant, as seen from a location.
+     * Uses the Swiss Ephemeris definition: upper limb on the horizon with standard refraction.
+     * @returns the event time, or null if there is none within `withinHours`
+     *          (e.g. polar day/night, or the Moon skipping a day)
+     */
+    private nextRiseOrSet(
+        body: 'Sun' | 'Moon',
+        event: 'rise' | 'set',
+        after: Date,
+        location: Location,
+        withinHours: number = 24
+    ): Date | null {
+        this.ensureInitialized();
         try {
-            // Use algorithmic sunrise calculation (NOAA Solar Calculator)
-            // This is more reliable than Swiss Ephemeris swe_rise_trans which has API issues
-            const year = date.getUTCFullYear();
-            const month = date.getUTCMonth() + 1;
-            const day = date.getUTCDate();
+            const result: any = swisseph.swe_rise_trans(
+                this.dateToJulian(after),
+                this.planetMap[body],
+                '',
+                swisseph.SEFLG_SWIEPH,
+                event === 'rise' ? swisseph.SE_CALC_RISE : swisseph.SE_CALC_SET,
+                location.longitude,
+                location.latitude,
+                location.altitude || 0,
+                0, // atmospheric pressure: 0 lets Swiss Ephemeris estimate it from altitude
+                0  // temperature (deg C); only used together with an explicit pressure
+            );
 
-            // Calculate Julian Day
-            const a = Math.floor((14 - month) / 12);
-            const y = year - a;
-            const m = month + 12 * a - 3;
-            const jdn = day + Math.floor((153 * m + 2) / 5) + 365 * y + Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400) - 32045;
-
-            // Calculate day of year
-            const N1 = Math.floor(275 * month / 9);
-            const N2 = Math.floor((month + 9) / 12);
-            const N3 = (1 + Math.floor((year - 4 * Math.floor(year / 4) + 2) / 3));
-            const N = N1 - (N2 * N3) + day - 30;
-
-            // Convert longitude to hour value and calculate an approximate time
-            const lngHour = location.longitude / 15;
-            const t = N + ((6 - lngHour) / 24);
-
-            // Calculate Sun's mean anomaly
-            const M = (0.9856 * t) - 3.289;
-
-            // Calculate Sun's true longitude
-            let L = M + (1.916 * Math.sin(M * Math.PI / 180)) + (0.020 * Math.sin(2 * M * Math.PI / 180)) + 282.634;
-            L = L % 360;
-            if (L < 0) L += 360;
-
-            // Calculate Sun's right ascension
-            let RA = Math.atan(0.91764 * Math.tan(L * Math.PI / 180)) * 180 / Math.PI;
-            RA = RA % 360;
-            if (RA < 0) RA += 360;
-
-            // Right ascension value needs to be in the same quadrant as L
-            const Lquadrant = Math.floor(L / 90) * 90;
-            const RAquadrant = Math.floor(RA / 90) * 90;
-            RA = RA + (Lquadrant - RAquadrant);
-
-            // Right ascension value needs to be converted into hours
-            RA = RA / 15;
-
-            // Calculate Sun's declination
-            const sinDec = 0.39782 * Math.sin(L * Math.PI / 180);
-            const cosDec = Math.cos(Math.asin(sinDec));
-
-            // Calculate Sun's local hour angle
-            const cosH = (Math.cos(90.833 * Math.PI / 180) - (sinDec * Math.sin(location.latitude * Math.PI / 180))) / (cosDec * Math.cos(location.latitude * Math.PI / 180));
-
-            if (cosH > 1 || cosH < -1) {
-                // Sun never rises or sets at this location on this date
+            const jd = result?.transitTime;
+            if (typeof jd !== 'number' || isNaN(jd) || jd < 0) {
+                return null; // -2 = circumpolar, no event
+            }
+            const time = this.julianToDate(jd);
+            if (time.getTime() - after.getTime() > withinHours * 3600000) {
                 return null;
             }
-
-            // Calculate local mean time of rising
-            const H = 360 - (Math.acos(cosH) * 180 / Math.PI);
-            const T = H / 15 + RA - (0.06571 * t) - 6.622;
-
-            // Adjust back to UTC
-            let UT = T - lngHour;
-            UT = UT % 24;
-            if (UT < 0) UT += 24;
-
-            // Convert to hours, minutes, seconds
-            const hours = Math.floor(UT);
-            const minutes = Math.floor((UT - hours) * 60);
-            const seconds = Math.floor(((UT - hours) * 60 - minutes) * 60);
-
-            return new Date(Date.UTC(year, month - 1, day, hours, minutes, seconds));
-
+            return time;
         } catch (error) {
-            console.warn('Sunrise calculation failed:', error);
             return null;
         }
     }
 
-    private calculateSunAltitude(sunLon: number, sunLat: number, location: Location, jd: number): number {
-        // Convert ecliptic coordinates to equatorial
-        const obliquity = 23.43929111; // Mean obliquity of ecliptic for J2000
-        const sunLonRad = sunLon * Math.PI / 180;
-        const sunLatRad = sunLat * Math.PI / 180;
-        const oblRad = obliquity * Math.PI / 180;
-        
-        // Calculate right ascension and declination
-        const ra = Math.atan2(
-            Math.sin(sunLonRad) * Math.cos(oblRad) - Math.tan(sunLatRad) * Math.sin(oblRad),
-            Math.cos(sunLonRad)
-        );
-        const dec = Math.asin(
-            Math.sin(sunLatRad) * Math.cos(oblRad) + Math.cos(sunLatRad) * Math.sin(oblRad) * Math.sin(sunLonRad)
-        );
-        
-        // Calculate Greenwich Mean Sidereal Time
-        const t = (jd - 2451545.0) / 36525;
-        const gmst0 = 100.46061837 + 36000.770053608 * t + 0.000387933 * t * t - t * t * t / 38710000;
-        const gmst = gmst0 + 15.04106864 * ((jd - Math.floor(jd)) * 24);
-        const lst = (gmst + location.longitude + 360) % 360;
-        
-        // Calculate hour angle
-        const ha = (lst - ra * 180 / Math.PI) * Math.PI / 180;
-        
-        // Calculate altitude
-        const latRad = location.latitude * Math.PI / 180;
-        const altitude = Math.asin(
-            Math.sin(latRad) * Math.sin(dec) + Math.cos(latRad) * Math.cos(dec) * Math.cos(ha)
-        );
-        
-        return altitude * 180 / Math.PI;
+    /** Next sunrise after an instant */
+    nextSunrise(after: Date, location: Location, withinHours: number = 24): Date | null {
+        return this.nextRiseOrSet('Sun', 'rise', after, location, withinHours);
     }
 
-    calculateMoonrise(date: Date, location: Location): Date | null {
-        try {
-            const jd = this.dateToJulian(date);
-            const geopos = [location.longitude, location.latitude, location.altitude || 0];
-            const atpress = 0; // Standard atmospheric pressure
-            const attemp = 15; // Standard temperature in Celsius
-            
-            // Use Swiss Ephemeris swe_rise_trans for moonrise
-            const result = swisseph.swe_rise_trans(
-                jd,           // Julian day
-                swisseph.SE_MOON, // Moon
-                '',           // Star name (empty for planets)
-                swisseph.SEFLG_SWIEPH, // Use Swiss Ephemeris
-                swisseph.SE_CALC_RISE, // Calculate rise time
-                geopos,       // Geographic position
-                atpress,      // Atmospheric pressure
-                attemp        // Temperature
-            );
-            
-            if (result && 'transitTime' in result && result.transitTime !== undefined) {
-                // Convert Julian day back to Date
-                const cal = swisseph.swe_jdut1_to_utc(result.transitTime, 1);
-                return new Date(cal.year, cal.month - 1, cal.day, cal.hour, cal.minute, Math.floor(cal.second));
-            }
-            
-            return null;
-        } catch (error) {
-            console.warn('Swiss Ephemeris moonrise calculation failed:', error);
-            return null;
-        }
+    /** Next sunset after an instant */
+    nextSunset(after: Date, location: Location, withinHours: number = 24): Date | null {
+        return this.nextRiseOrSet('Sun', 'set', after, location, withinHours);
     }
 
-    calculateMoonset(date: Date, location: Location): Date | null {
-        try {
-            const jd = this.dateToJulian(date);
-            
-            for (let hour = 0; hour < 48; hour += 0.1) { // Check 48 hours for moonset
-                const testJd = jd - 0.5 + hour / 24;
-                const moonPos = swisseph.swe_calc_ut(testJd, swisseph.SE_MOON, swisseph.SEFLG_SWIEPH);
-                
-                if (moonPos && 'longitude' in moonPos && moonPos.longitude !== undefined) {
-                    const altitude = this.calculateMoonAltitude(moonPos.longitude, moonPos.latitude, location, testJd);
-                    
-                    if (altitude < -0.8333 && hour > 3) {
-                        return this.julianToDate(testJd);
-                    }
-                }
-            }
-            
-            return null;
-        } catch (error) {
-            console.warn('Swiss Ephemeris moonset calculation failed:', error);
-            return null;
-        }
+    /** Next moonrise after an instant */
+    nextMoonrise(after: Date, location: Location, withinHours: number = 24): Date | null {
+        return this.nextRiseOrSet('Moon', 'rise', after, location, withinHours);
     }
 
-    private calculateMoonAltitude(moonLon: number, moonLat: number, location: Location, jd: number): number {
-        // This is a simplified calculation and can be improved with more precise models
-        const obliquity = 23.43929111;
-        const moonLonRad = moonLon * Math.PI / 180;
-        const moonLatRad = moonLat * Math.PI / 180;
-        const oblRad = obliquity * Math.PI / 180;
-
-        const ra = Math.atan2(
-            Math.sin(moonLonRad) * Math.cos(oblRad) - Math.tan(moonLatRad) * Math.sin(oblRad),
-            Math.cos(moonLonRad)
-        );
-        const dec = Math.asin(
-            Math.sin(moonLatRad) * Math.cos(oblRad) + Math.cos(moonLatRad) * Math.sin(oblRad) * Math.sin(moonLonRad)
-        );
-
-        const t = (jd - 2451545.0) / 36525;
-        const gmst0 = 100.46061837 + 36000.770053608 * t + 0.000387933 * t * t - t * t * t / 38710000;
-        const gmst = gmst0 + 15.04106864 * ((jd - Math.floor(jd)) * 24);
-        const lst = (gmst + location.longitude + 360) % 360;
-
-        const ha = (lst - ra * 180 / Math.PI) * Math.PI / 180;
-
-        const latRad = location.latitude * Math.PI / 180;
-        const altitude = Math.asin(
-            Math.sin(latRad) * Math.sin(dec) + Math.cos(latRad) * Math.cos(dec) * Math.cos(ha)
-        );
-
-        return altitude * 180 / Math.PI;
+    /** Next moonset after an instant */
+    nextMoonset(after: Date, location: Location, withinHours: number = 24): Date | null {
+        return this.nextRiseOrSet('Moon', 'set', after, location, withinHours);
     }
 
+    /**
+     * Sunrise on the local civil day that contains `date`.
+     * The day is taken in `location.timezone` (UTC if not given).
+     * @returns null when the Sun does not rise on that day (polar regions)
+     */
+    calculateSunrise(date: Date, location: Location): Date | null {
+        const dayStart = startOfLocalDay(date, location.timezone || 'UTC');
+        return this.nextSunrise(dayStart, location);
+    }
 
+    /**
+     * Sunset on the local civil day that contains `date` (the first sunset after
+     * that day's sunrise).
+     * @returns null when the Sun does not set on that day (polar regions)
+     */
     calculateSunset(date: Date, location: Location): Date | null {
-        try {
-            // Use algorithmic sunset calculation (NOAA Solar Calculator)
-            const year = date.getUTCFullYear();
-            const month = date.getUTCMonth() + 1;
-            const day = date.getUTCDate();
+        const sunrise = this.calculateSunrise(date, location);
+        const from = sunrise || startOfLocalDay(date, location.timezone || 'UTC');
+        return this.nextSunset(from, location);
+    }
 
-            // Calculate day of year
-            const N1 = Math.floor(275 * month / 9);
-            const N2 = Math.floor((month + 9) / 12);
-            const N3 = (1 + Math.floor((year - 4 * Math.floor(year / 4) + 2) / 3));
-            const N = N1 - (N2 * N3) + day - 30;
+    /**
+     * Moonrise belonging to the day of `date`: the first moonrise in the 24 hours
+     * following that day's sunrise (traditional sunrise-to-sunrise day).
+     * @returns null when the Moon does not rise in that period
+     */
+    calculateMoonrise(date: Date, location: Location): Date | null {
+        const from = this.calculateSunrise(date, location) || startOfLocalDay(date, location.timezone || 'UTC');
+        return this.nextMoonrise(from, location);
+    }
 
-            // Convert longitude to hour value and calculate an approximate time
-            const lngHour = location.longitude / 15;
-            const t = N + ((18 - lngHour) / 24); // Use 18 for sunset (instead of 6 for sunrise)
-
-            // Calculate Sun's mean anomaly
-            const M = (0.9856 * t) - 3.289;
-
-            // Calculate Sun's true longitude
-            let L = M + (1.916 * Math.sin(M * Math.PI / 180)) + (0.020 * Math.sin(2 * M * Math.PI / 180)) + 282.634;
-            L = L % 360;
-            if (L < 0) L += 360;
-
-            // Calculate Sun's right ascension
-            let RA = Math.atan(0.91764 * Math.tan(L * Math.PI / 180)) * 180 / Math.PI;
-            RA = RA % 360;
-            if (RA < 0) RA += 360;
-
-            // Right ascension value needs to be in the same quadrant as L
-            const Lquadrant = Math.floor(L / 90) * 90;
-            const RAquadrant = Math.floor(RA / 90) * 90;
-            RA = RA + (Lquadrant - RAquadrant);
-            RA = RA / 15;
-
-            // Calculate Sun's declination
-            const sinDec = 0.39782 * Math.sin(L * Math.PI / 180);
-            const cosDec = Math.cos(Math.asin(sinDec));
-
-            // Calculate Sun's local hour angle
-            const cosH = (Math.cos(90.833 * Math.PI / 180) - (sinDec * Math.sin(location.latitude * Math.PI / 180))) / (cosDec * Math.cos(location.latitude * Math.PI / 180));
-
-            if (cosH > 1 || cosH < -1) {
-                return null; // Sun never rises or sets
-            }
-
-            // Calculate local mean time of setting (note: different from sunrise)
-            const H = Math.acos(cosH) * 180 / Math.PI;
-            const T = H / 15 + RA - (0.06571 * t) - 6.622;
-
-            // Adjust back to UTC
-            let UT = T - lngHour;
-            UT = UT % 24;
-            if (UT < 0) UT += 24;
-
-            const hours = Math.floor(UT);
-            const minutes = Math.floor((UT - hours) * 60);
-            const seconds = Math.floor(((UT - hours) * 60 - minutes) * 60);
-
-            return new Date(Date.UTC(year, month - 1, day, hours, minutes, seconds));
-
-        } catch (error) {
-            console.warn('Sunset calculation failed:', error);
-            return null;
-        }
+    /**
+     * Moonset belonging to the day of `date`: the first moonset in the 24 hours
+     * following that day's sunrise.
+     * @returns null when the Moon does not set in that period
+     */
+    calculateMoonset(date: Date, location: Location): Date | null {
+        const from = this.calculateSunrise(date, location) || startOfLocalDay(date, location.timezone || 'UTC');
+        return this.nextMoonset(from, location);
     }
 
     calculateNakshatra(longitude: number): { nakshatra: number; pada: number; name: string } {
@@ -564,76 +428,12 @@ export class Ephemeris {
     }
 
     private dateToJulian(date: Date): number {
-        // CRITICAL: Use UTC components to ensure consistent Julian Day calculation
-        // This preserves the exact moment represented by the Date object
-        let year = date.getUTCFullYear();
-        let month = date.getUTCMonth() + 1;
-        const day = date.getUTCDate();
-        const hour = date.getUTCHours() + 
-                    date.getUTCMinutes() / 60 + 
-                    date.getUTCSeconds() / 3600 +
-                    date.getUTCMilliseconds() / 3600000;
-
-        try {
-            // Use Swiss Ephemeris for accurate Julian Day calculation
-            return swisseph.swe_julday(year, month, day, hour, swisseph.SE_GREG_CAL);
-        } catch (error) {
-            // High-precision fallback Julian Day calculation
-            // Algorithm from Meeus "Astronomical Algorithms"
-            let a: number, b: number;
-            
-            if (month <= 2) {
-                year = year - 1;
-                month = month + 12;
-            }
-            
-            a = Math.floor(year / 100);
-            b = 2 - a + Math.floor(a / 4);
-            
-            const jd = Math.floor(365.25 * (year + 4716)) + 
-                      Math.floor(30.6001 * (month + 1)) + 
-                      day + hour/24 + b - 1524.5;
-            
-            return jd;
-        }
+        // Julian Day (UT) of the exact instant represented by the Date
+        return date.getTime() / MS_PER_DAY + JD_UNIX_EPOCH;
     }
 
     private julianToDate(jd: number): Date {
-        try {
-            const result = swisseph.swe_revjul(jd, swisseph.SE_GREG_CAL);
-            return new Date(result.year, result.month - 1, result.day, 
-                          Math.floor(result.hour), 
-                          Math.floor((result.hour % 1) * 60));
-        } catch (error) {
-            // Fallback conversion
-            return new Date((jd - 2440587.5) * 86400000);
-        }
-    }
-
-    private getPlanetId(body: string): number {
-        return this.planetMap[body] !== undefined ? this.planetMap[body] : 0; // Default to Sun
-    }
-
-    private getFallbackPosition(body: string, date: Date): Position {
-        // Simple fallback using basic orbital elements
-        // Use proper UTC epoch calculation
-        const epoch = new Date(Date.UTC(2000, 0, 1, 12, 0, 0, 0)); // J2000.0 epoch
-        const daysSinceEpoch = (date.getTime() - epoch.getTime()) / 86400000;
-        
-        const positions: { [key: string]: { lon: number; motion: number } } = {
-            'Sun': { lon: 280.460, motion: 0.985647 },
-            'Moon': { lon: 218.316, motion: 13.176396 },
-            'Mercury': { lon: 252.251, motion: 4.092317 },
-            'Venus': { lon: 181.980, motion: 1.602136 },
-            'Mars': { lon: 355.433, motion: 0.524071 },
-            'Jupiter': { lon: 34.351, motion: 0.083056 },
-            'Saturn': { lon: 50.078, motion: 0.033371 }
-        };
-
-        const bodyData = positions[body] || positions['Sun'];
-        const longitude = normalizeAngle(bodyData.lon + bodyData.motion * daysSinceEpoch);
-        
-        return { longitude, latitude: 0 };
+        return new Date(Math.round((jd - JD_UNIX_EPOCH) * MS_PER_DAY));
     }
 
     getCurrentPlanets(date: Date = new Date(), ayanamsaId: number = 1): PlanetaryPosition[] {
@@ -646,37 +446,18 @@ export class Ephemeris {
         const ayanamsa = ayanamsaInfo ? ayanamsaInfo.degree : 24.0; // Default to approximate Lahiri
 
         for (const planet of planets) {
-            try {
-                const position = this.calculatePosition(date, planet);
-                
-                // Convert to sidereal longitude by subtracting ayanamsa
-                const siderealLongitude = normalizeAngle(position.longitude - ayanamsa);
-                
-                // Calculate Rashi and Nakshatra
-                const rashi = planetary.calculateRashi(siderealLongitude);
-                const nakshatra = planetary.calculateNakshatra(siderealLongitude);
+            const position = this.calculatePosition(date, planet);
 
-                positions.push({
-                    planet: planet,
-                    longitude: siderealLongitude,
-                    latitude: position.latitude,
-                    rashi: rashi,
-                    nakshatra: nakshatra
-                });
-            } catch (error) {
-                console.warn(`Could not calculate position for ${planet}:`, error);
-                // Add with fallback data
-                const fallbackPos = this.getFallbackPosition(planet, date);
-                const siderealLongitude = normalizeAngle(fallbackPos.longitude - ayanamsa);
-                
-                positions.push({
-                    planet: planet,
-                    longitude: siderealLongitude,
-                    latitude: fallbackPos.latitude,
-                    rashi: planetary.calculateRashi(siderealLongitude),
-                    nakshatra: planetary.calculateNakshatra(siderealLongitude)
-                });
-            }
+            // Convert to sidereal longitude by subtracting ayanamsa
+            const siderealLongitude = normalizeAngle(position.longitude - ayanamsa);
+
+            positions.push({
+                planet: planet,
+                longitude: siderealLongitude,
+                latitude: position.latitude,
+                rashi: planetary.calculateRashi(siderealLongitude),
+                nakshatra: planetary.calculateNakshatra(siderealLongitude)
+            });
         }
 
         return positions;
@@ -685,6 +466,7 @@ export class Ephemeris {
     cleanup(): void {
         try {
             swisseph.swe_close();
+            activeEphemerisPath = null;
         } catch (error) {
             console.warn('Error closing Swiss Ephemeris:', error);
         }
