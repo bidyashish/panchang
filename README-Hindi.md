@@ -295,7 +295,7 @@ npm run dev
 
 ## 📄 लाइसेंस
 
-यह प्रोजेक्ट MIT लाइसेंस के तहत वितरित किया गया है। विवरण के लिए `LICENSE` फ़ाइल देखें।
+यह प्रोजेक्ट GNU Affero General Public License v3.0 या बाद के संस्करण (AGPL-3.0-or-later) के तहत वितरित किया गया है, क्योंकि यह Swiss Ephemeris (Astrodienst AG, AGPL) पर निर्भर है। विवरण के लिए `LICENSE` फ़ाइल देखें।
 
 ## 🙏 स्वीकृतियां
 
